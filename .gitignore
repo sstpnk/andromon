@@ -1,0 +1,48 @@
+# --- Rust ---
+/target/
+**/target/
+*.pdb
+*.ilk
+*.exp
+*.lib
+
+# --- Android / Gradle ---
+.gradle/
+**/build/
+local.properties
+*.apk
+*.aab
+*.ap_
+captures/
+.cxx/
+
+# --- Signing secrets (never commit) ---
+keystore.properties
+*.jks
+*.keystore
+*.pfx
+*.pvk
+*.pem
+*.key
+
+# --- Vendored driver binaries (fetched by script, not stored in git) ---
+/host/vendor/**
+!/host/vendor/.gitkeep
+
+# --- Logs / dumps ---
+*.log
+*.dmp
+logs/
+*.etl
+
+# --- Editors / OS ---
+.idea/
+*.iml
+.vscode/
+*.swp
+Thumbs.db
+desktop.ini
+
+# --- Рабочие каталоги агентов и ресёрча ---
+.survey/
+
