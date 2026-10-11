@@ -38,6 +38,7 @@
 | [ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) | **Главный документ.** Постановка задачи, архитектура, подсистемы, НФТ, риски, дорожная карта |
 | [PROTOCOL.md](docs/protocol/PROTOCOL.md) | Протокол v0: обнаружение, рукопожатие, кадрирование, видеопоток, ввод |
 | [references.md](docs/research/references.md) | Разбор SlothMon и BetterCast: что берём, что не повторяем |
+| [rust-crate-survey.md](docs/research/rust-crate-survey.md) | Проверенный подбор крейтов для хоста: версии, лицензии, подводные камни |
 | [bettercast-insights.md](docs/research/bettercast-insights.md) | Сырые инженерные выкладки по исходникам BetterCast |
 | [docs/adr](docs/adr/) | Принятые решения и их обоснование |
 
@@ -57,8 +58,14 @@ tools/      Скрипты сборки, упаковки, подготовки 
 ```powershell
 winget install Rustlang.Rustup
 rustup default stable-x86_64-pc-windows-msvc
-winget install Microsoft.VisualStudio.2022.BuildTools   # workload: VCTools + Windows SDK
+winget install Microsoft.VisualStudio.2022.BuildTools   # компоненты VCTools + Windows SDK
+winget install NASM.NASM                                # нужен для программного фолбэка энкодера
 ```
+
+Точные версии и лицензии зависимостей хоста — в
+[приложении 14.3](docs/architecture/ARCHITECTURE.md#143-проверенный-стек-зависимостей-хоста);
+обоснование выбора и список запрещённых крейтов — в
+[обзоре крейтов](docs/research/rust-crate-survey.md).
 
 Виртуальный дисплей обеспечивает сторонний драйвер
 [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) (MIT, подписан через SignPath) —
