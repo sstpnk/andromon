@@ -2,13 +2,252 @@
 
 # Andromon
 
+**[🇬🇧 English](#english)** | **[🇷🇺 Русский](#русский)**
+
+---
+
+## English
+
+**Use an Android tablet as an extra Windows monitor over Wi-Fi or USB.**
+
+Andromon extends your PC's desktop onto a tablet and streams H.264 video.
+The tablet app supports touch input, a mouse and a keyboard. Everything connects
+over your local network, without accounts or a cloud server.
+
+### Download
+
+**Version 0.1.0:** [release page](https://github.com/sstpnk/andromon/releases/tag/v0.1.0).
+
+| Device | File | Size |
+|---|---|---:|
+| Windows: installer with driver and firewall setup | [Andromon-Host-0.1.0-Setup.exe](https://github.com/sstpnk/andromon/releases/download/v0.1.0/Andromon-Host-0.1.0-Setup.exe) | 2.12 MB |
+| Windows: portable package | [Andromon-Host-0.1.0-Portable.zip](https://github.com/sstpnk/andromon/releases/download/v0.1.0/Andromon-Host-0.1.0-Portable.zip) | 2.54 MB |
+| Android | [Andromon-0.1.0.apk](https://github.com/sstpnk/andromon/releases/download/v0.1.0/Andromon-0.1.0.apk) | 158 KB |
+
+File checksums: [SHA256SUMS-0.1.0.txt](https://github.com/sstpnk/andromon/releases/download/v0.1.0/SHA256SUMS-0.1.0.txt).
+You do not need to build the project to use these applications.
+Release files are built locally. Application builds in GitHub Actions are disabled.
+
+### Features
+
+- **Extended desktop:** Windows sees the tablet as a separate monitor. Move
+  windows onto it and arrange its position in Windows display settings.
+- **Up to four tablets:** separate virtual displays, video streams, quality
+  settings and trust. All displays belong to one Windows session and share the
+  same mouse pointer and keyboard focus.
+- **Wi-Fi and USB:** automatic PC discovery and manual address entry.
+  USB uses RNDIS/USB tethering and does not require ADB debugging.
+- **H.264:** hardware encoding through Windows Media Foundation with an OpenH264
+  software fallback; decoding through Android MediaCodec.
+- **Network adaptation:** automatic bitrate and FPS adjustments, manual quality
+  profiles, and encrypted UDP video with a TLS/TCP fallback if UDP stops working.
+- **Input:** touch or trackpad mode, two-finger scrolling, and external mice and
+  keyboards. The PC mouse can also operate the client's menu on an extended display.
+- **Automatic reconnect:** trusted PCs are remembered. Returning to the app or
+  recovering from a temporary network interruption does not require another PIN.
+- **Compact interface:** a host tray icon without a terminal window, plus
+  fullscreen video and a small overlay in the tablet's selected corner.
+- **Optional diagnostics:** logging is off by default and can be enabled separately
+  on the PC and tablet.
+
+### Requirements
+
+| | Required |
+|---|---|
+| PC | Windows 10/11 x64 and a graphics driver supporting Windows Graphics Capture |
+| Tablet | Android 6.0 or later with a compatible H.264 decoder |
+| Wi-Fi | PC and tablet on the same accessible local network; the PC may use Ethernet |
+| USB | A data-capable USB cable and a working RNDIS/USB tethering mode on the tablet |
+
+Windows administrator rights are needed to install the driver and configure the
+firewall or USB network. Normal host operation does not require elevation.
+For Wi-Fi, use a trusted network with the Windows **Private** profile: the installer
+creates application rules restricted to the local subnet in that profile.
+
+### First connection over Wi-Fi
+
+1. Run **Setup** on the PC and accept the Windows prompt. It installs the host,
+   prepares the signed virtual display driver and configures the firewall.
+   You can also enable startup when signing in to Windows.
+2. Open **Andromon Host** from the Start menu and select **Wi-Fi**.
+   **Проверить хост (Check host)** tests the virtual display, capture and H.264
+   without a tablet. The result remains visible in the host window.
+3. Install the APK on the tablet and open **Andromon**. If prompted, allow Android
+   to install this APK from your chosen file manager or browser.
+4. Select **Wi-Fi**, then choose the discovered PC. If discovery does not find it,
+   enter the address shown by the host and tap **Подключить (Connect)**.
+5. On the first connection, enter the six-digit code from the host window on the tablet.
+6. Open Windows display settings, position the extra display and move a window onto it.
+
+The default resolution is **1280×800**, a starting point for smaller tablet screens.
+Resolution and quality can be changed after connecting.
+
+#### Portable host
+
+Extract the Portable ZIP and run `andromon-host.exe`. The driver and its setup
+files are embedded in the EXE. If the driver has not been prepared, the host offers
+to install it. Network connections also require a firewall rule for the host.
+Use Setup if you want automatic configuration and removal through Windows.
+
+### Connecting over USB
+
+USB provides a **local network between the PC and tablet**, rather than an ADB tunnel.
+The tablet does not need internet access.
+
+1. Connect the tablet using a data-capable USB cable.
+2. Enable **USB tethering** in Android. Some older devices first require selecting
+   **RNDIS / USB Ethernet** in their USB configuration, then enabling tethering
+   without disconnecting the cable. Setting names vary between devices.
+3. Select **USB** in the host and accept the Windows prompt to configure the USB
+   network. The host window shows the address for this connection.
+4. Select **USB** on the tablet, then discover the PC or enter the displayed address.
+   Connect as usual.
+
+To confirm that traffic uses the cable, turn off Wi-Fi on the tablet.
+Selecting **Wi-Fi** in the host undoes its USB configuration. Some devices return
+to MTP after the cable is reconnected; enable their network mode again if this happens.
+
+USB has been tested on a Lenovo TB3-X70L running Android 6.0. RNDIS and USB tethering
+support depend on the device. Automatic host configuration expects one active
+USB network adapter belonging to a tablet.
+
+### Tablet controls
+
+The **☰ · PC name · connection details** overlay sits above the video.
+Its menu has these items, in order. The current Android menu labels are included below.
+
+| Item | Contents |
+|---|---|
+| **Send commands (Отправить команды)** | Right mouse button, Esc, Win |
+| **Connection settings (Настройки подключения)** | Resolution, rotation, quality, touch/trackpad and diagnostic logging |
+| **Overlay settings (Настройка плашки)** | One of four corners and a connection-details checkbox |
+| **Disconnect (Отключить)** | Ends the session and stops automatic reconnects |
+
+The overlay defaults to the bottom-left corner with connection details enabled.
+Settings are saved. Video fills the available area while preserving its aspect
+ratio; menus open on top of it.
+
+Supported resolutions: **800×600, 1024×600, 1024×768, 1280×720, 1280×800,
+1366×768, 1440×900, 1600×900, 1920×1080, 1920×1200**, with portrait rotation available.
+The actual maximum depends on the tablet's decoder. Unsupported sizes may be
+rejected: an older tablet may support 1920×1080 but not 1920×1200.
+
+When duplicating a display through Windows, the physical display's settings apply.
+Change its resolution in Windows. Choose **Extend** for a separate desktop area.
+Mirroring without the virtual display driver is not implemented.
+
+### Trust and reconnects
+
+Control messages, pairing and fallback video use TLS. UDP video uses AES-256-GCM;
+its keys are exchanged over the protected channel and renewed for every session.
+The client pins the trusted PC's key and encrypts the saved token using Android Keystore.
+
+After the first successful connection, the app remembers the PC and selected
+connection mode. It reconnects when returning from the background or recovering
+from a temporary interruption. **Disconnect** and **Cancel** stop retries until
+the next manual connection. A changed PC key or revoked access requires manual
+action and is not bypassed by automatic retries. Manage trusted tablets through
+**Устройства (Devices)** in the host.
+
+No external infrastructure is used. The application does not require a cloud server,
+registration or forwarding ports to the internet.
+
+### Diagnostics
+
+Diagnostic logging is **off by default**. Changes take effect immediately without
+reconnecting and are saved separately on each side:
+
+- **Windows:** right-click the tray icon → **Диагностические журналы (Diagnostic logging)**.
+- **Android:** use the checkbox on the connection screen or **☰ → Настройки подключения (Connection settings)**.
+
+Host log: `%APPDATA%\andromon\diagnostics.log`. Android stores `diagnostics.log`
+and a limited number of `report-*.log` files in the app's files directory and writes
+diagnostic messages to logcat. Disabling logging stops these writes and new reports;
+existing files are preserved. Windows and Android system crash handling remains enabled.
+
+| Problem | Check |
+|---|---|
+| PC is not discovered | Same local network, matching Wi-Fi/USB mode, network profile and firewall rules; try the host's displayed address |
+| No USB network | Data-capable cable, RNDIS and enabled USB tethering; reconnecting the cable may reset the USB mode |
+| Virtual display could not be prepared | The Check host result, installed VDD and availability of a free virtual display |
+| Unsupported resolution | Choose 1280×800 or a smaller size; H.264 capabilities depend on the decoder |
+| Video is slow | Lower the resolution or select automatic/economy quality |
+| Automatic reconnect does not start | Connect manually once after a manual disconnect; also check trust for the PC |
+
+### Building from source
+
+#### Windows Host
+
+You need Windows x64, Rust MSVC and Visual Studio Build Tools with C++ and the
+Windows SDK. The dependency script downloads pinned NASM, NSIS and signed VDD
+versions and checks their SHA-256 hashes.
+
+```powershell
+git clone https://github.com/sstpnk/andromon.git
+cd andromon
+.\tools\fetch-host-dependencies.ps1
+.\tools\build-host.ps1 -Configuration Release -Verify -ReleaseTests -Package
+```
+
+The EXE, Setup and Portable ZIP appear in `dist/`. Native WGC/VDD checks require
+an interactive Windows session and the installed driver. The `-Verify` option
+runs the regular unit tests and Clippy.
+
+#### Android
+
+You need JDK 17+ and Android SDK Platform 35, Build Tools 35.0.0 and Platform Tools,
+with `adb` on PATH. Gradle runs through the wrapper.
+
+```powershell
+.\tools\build-android.ps1 -Verify
+```
+
+The script builds a release APK, runs tests/lint and verifies the signature.
+The first build creates a local signing key in `android/signing/`; the key and its
+password are excluded from Git. Your own build's key differs from the published
+release APK's key, so these builds cannot be installed over each other as normal updates.
+
+### Repository layout and documentation
+
+| Directory | Contents |
+|---|---|
+| `host/` | Rust workspace: app, displays, capture, encoding, networking, input and trust |
+| `android/` | Native Kotlin client and protocol module |
+| `driver/` | Source and license for the virtual display driver |
+| `tools/` | Build, packaging, installation and verification scripts |
+| `docs/` | Architecture, protocol, results and remaining work |
+
+- [Changelog](CHANGELOG.md)
+- [Architecture](docs/architecture/ARCHITECTURE.md) and [protocol](docs/protocol/PROTOCOL.md)
+- [Remaining work](docs/REMAINING_WORK.md)
+- [Size and memory measurements for 0.1.0](docs/OPTIMIZATION.md)
+
+Automatic and native checks cover multiple software clients and a mixed session
+with the Lenovo tablet. Two physical tablets have not been tested simultaneously.
+Local test-bench latency is not the same as latency to the tablet's screen.
+The 0.1.0 connection screen awaits manual validation on Lenovo; direct Android RAM
+metrics are unavailable because ADB has not been authorized.
+
+### License
+
+Andromon's code is licensed under [MIT](LICENSE). The virtual display driver ships
+with its own [MIT license](driver/LICENSE.upstream) and
+[source notice](driver/UPSTREAM.md). Host dependency licenses are included in
+`THIRD_PARTY_NOTICES.txt` in the distribution.
+
+---
+
+**[🇬🇧 English](#english)** | **[🇷🇺 Русский](#русский)**
+
+## Русский
+
 **Android-планшет как дополнительный монитор Windows — по Wi-Fi или USB.**
 
 Andromon расширяет рабочий стол ПК на экран планшета и передаёт изображение H.264.
 Приложение на планшете поддерживает сенсорный ввод, мышь и клавиатуру. Подключение
 проходит по локальной сети, без аккаунтов и облачного сервера.
 
-## Скачать
+### Скачать
 
 **Версия 0.1.0:** [страница релиза](https://github.com/sstpnk/andromon/releases/tag/v0.1.0).
 
@@ -22,7 +261,7 @@ Andromon расширяет рабочий стол ПК на экран пла�
 Собирать проект для использования готовых приложений не нужно.
 Релиз содержит готовые локальные сборки. Сборка приложений в GitHub Actions отключена.
 
-## Возможности
+### Возможности
 
 - **Расширенный рабочий стол:** Windows видит планшет как отдельный монитор;
   на него можно переносить окна и выбирать расположение в настройках дисплея.
@@ -42,7 +281,7 @@ Andromon расширяет рабочий стол ПК на экран пла�
   полноэкранное видео и небольшая плашка в выбранном углу.
 - **Журналы по запросу:** выключены по умолчанию, включаются отдельно на ПК и планшете.
 
-## Требования
+### Требования
 
 | | Требуется |
 |---|---|
@@ -56,7 +295,7 @@ Andromon расширяет рабочий стол ПК на экран пла�
 доверенную сеть с профилем Windows **«Частная»**: установщик создаёт правила для
 приложения и локальной подсети в этом профиле.
 
-## Первое подключение по Wi-Fi
+### Первое подключение по Wi-Fi
 
 1. Запустите **Setup** на ПК и подтвердите запрос Windows. Он установит хост,
    подготовит подписанный виртуальный драйвер и правила брандмауэра. При желании
@@ -75,14 +314,14 @@ Andromon расширяет рабочий стол ПК на экран пла�
 Выбранное по умолчанию разрешение — **1280×800**. Это отправная точка для планшетов
 с небольшим экраном; разрешение и качество можно изменить после подключения.
 
-### Переносной хост
+#### Переносной хост
 
 Распакуйте Portable ZIP и запустите `andromon-host.exe`. Драйвер и необходимые
 установочные файлы встроены в EXE; при отсутствии подготовленного драйвера хост
 предложит его установить. Для подключения по сети потребуется разрешение хоста
 в брандмауэре. Setup удобнее, если нужна автоматическая настройка и удаление через Windows.
 
-## Подключение по USB
+### Подключение по USB
 
 USB используется как **локальная сеть между ПК и планшетом**, а не как ADB-туннель.
 Интернет на планшете не требуется.
@@ -104,7 +343,7 @@ USB проверен на Lenovo TB3-X70L с Android 6.0. Поддержка RND
 от конкретного устройства; автоматическая настройка хоста рассчитана на один активный
 USB-сетевой адаптер планшета.
 
-## Управление на планшете
+### Управление на планшете
 
 Плашка **☰ · имя ПК · параметры подключения** отображается поверх видео.
 Пункты меню расположены в таком порядке:
@@ -128,7 +367,7 @@ USB-сетевой адаптер планшета.
 изменяйте его разрешение в Windows. Для отдельной рабочей области выберите **«Расширить»**.
 Дублирование без виртуального драйвера не реализовано.
 
-## Доверие и восстановление соединения
+### Доверие и восстановление соединения
 
 Управление, сопряжение и резервное видео используют TLS. UDP-видео шифруется
 AES-256-GCM, а его ключи передаются по защищённому каналу и обновляются для каждого сеанса.
@@ -143,7 +382,7 @@ AES-256-GCM, а его ключи передаются по защищённом
 Внешняя инфраструктура не используется: приложение не требует облачного сервера,
 регистрации или перенаправления портов в интернет.
 
-## Диагностика
+### Диагностика
 
 Диагностические журналы **по умолчанию выключены**. Переключение применяется сразу
 без переподключения и сохраняется отдельно на каждой стороне:
@@ -165,9 +404,9 @@ AES-256-GCM, а его ключи передаются по защищённом
 | Изображение тормозит | Уменьшите разрешение или выберите «Автоматически»/экономичное качество |
 | Автоподключение не запускается | После ручного отключения нужно один раз подключиться вручную; также проверьте доверие к ПК |
 
-## Сборка из исходников
+### Сборка из исходников
 
-### Windows Host
+#### Windows Host
 
 Нужны Windows x64, Rust MSVC и Visual Studio Build Tools с C++ и Windows SDK.
 Скрипт загрузки получает закреплённые версии NASM, NSIS и подписанного VDD с проверкой SHA-256.
@@ -183,7 +422,7 @@ cd andromon
 требуют интерактивного сеанса Windows и установленного драйвера; обычные unit-тесты
 и Clippy выполняются параметром `-Verify`.
 
-### Android
+#### Android
 
 Нужны JDK 17+ и Android SDK: Platform 35, Build Tools 35.0.0 и Platform Tools
 с `adb` в PATH. Gradle запускается через wrapper.
@@ -197,7 +436,7 @@ cd andromon
 Собственный ключ сборки отличается от ключа готового релизного APK: такие сборки
 нельзя устанавливать поверх друг друга как обычное обновление.
 
-## Структура и документация
+### Структура и документация
 
 | Каталог | Содержимое |
 |---|---|
@@ -218,7 +457,7 @@ cd andromon
 Новый экран подключения версии 0.1.0 ожидает ручной проверки на Lenovo; прямые метрики
 ОЗУ Android не получены из-за недоступного авторизованного ADB.
 
-## Лицензия
+### Лицензия
 
 Код Andromon — [MIT](LICENSE). Виртуальный драйвер поставляется с собственной
 [MIT-лицензией](driver/LICENSE.upstream) и [уведомлением об исходниках](driver/UPSTREAM.md).
