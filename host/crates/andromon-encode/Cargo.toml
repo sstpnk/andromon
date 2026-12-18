@@ -1,0 +1,16 @@
+[package]
+name = "andromon-encode"
+description = "H.264 encoding for the andromon host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+andromon-log = { path = "../andromon-log" }
+andromon-proto = { path = "../andromon-proto" }
+openh264 = "0.9.8"
+windows.workspace = true
+
+[lints]
+workspace = true

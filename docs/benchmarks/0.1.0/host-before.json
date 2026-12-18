@@ -1,0 +1,33 @@
+{
+  "HostSha256": "F5F916D7CC4E663CA469FD2F68DD58599E6D0F4501C3514593938A3C46A2A8CF",
+  "TestsSha256": "188B52C48E1DCDA59F7F279C0DA1CCF2F13B2ABEEFA8A2C2FF944F8357B81DA0",
+  "IncludesSoftwareDecoder": true,
+  "Samples": [
+    {
+      "Encoder": "hardware",
+      "Mode": "1920x1080",
+      "Seconds": 20,
+      "Fps": 30.0,
+      "CallbackToDecodeP95Ms": 13.52,
+      "PrivateMedian": 157904896,
+      "PrivatePeak": 176504832.0,
+      "WorkingMedian": 161820672,
+      "OwnerPrivateMedian": 155738112,
+      "WorkerPrivateMedian": 2166784,
+      "OwnerCpuSeconds": 4.375
+    },
+    {
+      "Encoder": "software",
+      "Mode": "1920x1080",
+      "Seconds": 20,
+      "Fps": 29.89,
+      "CallbackToDecodeP95Ms": 11.53,
+      "PrivateMedian": 136134656,
+      "PrivatePeak": 147570688.0,
+      "WorkingMedian": 154521600,
+      "OwnerPrivateMedian": 133967872,
+      "WorkerPrivateMedian": 2166784,
+      "OwnerCpuSeconds": 6.765625
+    }
+  ]
+}

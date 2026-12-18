@@ -1,0 +1,215 @@
+[
+  {
+    "name": "Andromon-0.2.2.apk",
+    "bytes": 1173400,
+    "unpacked_bytes": 2202651,
+    "entries": [
+      {
+        "name": "classes.dex",
+        "bytes": 2012072,
+        "compressed": 974458
+      },
+      {
+        "name": "resources.arsc",
+        "bytes": 89592,
+        "compressed": 89592
+      },
+      {
+        "name": "kotlin/kotlin.kotlin_builtins",
+        "bytes": 18661,
+        "compressed": 5257
+      },
+      {
+        "name": "lib/x86_64/libandroidx.graphics.path.so",
+        "bytes": 10760,
+        "compressed": 10760
+      },
+      {
+        "name": "lib/arm64-v8a/libandroidx.graphics.path.so",
+        "bytes": 10096,
+        "compressed": 10096
+      },
+      {
+        "name": "lib/x86/libandroidx.graphics.path.so",
+        "bytes": 9284,
+        "compressed": 9284
+      },
+      {
+        "name": "META-INF/CERT.SF",
+        "bytes": 8056,
+        "compressed": 3405
+      },
+      {
+        "name": "META-INF/MANIFEST.MF",
+        "bytes": 7982,
+        "compressed": 2295
+      },
+      {
+        "name": "lib/armeabi-v7a/libandroidx.graphics.path.so",
+        "bytes": 7252,
+        "compressed": 7252
+      },
+      {
+        "name": "AndroidManifest.xml",
+        "bytes": 6444,
+        "compressed": 1862
+      },
+      {
+        "name": "assets/dexopt/baseline.prof",
+        "bytes": 4064,
+        "compressed": 4064
+      },
+      {
+        "name": "kotlin/collections/collections.kotlin_builtins",
+        "bytes": 3685,
+        "compressed": 1521
+      }
+    ],
+    "dex_bytes": 2012072,
+    "native_bytes": 37392
+  },
+  {
+    "name": "andromon-host.exe",
+    "bytes": 7962112,
+    "sections": [
+      {
+        "name": ".text",
+        "file_bytes": 4410880,
+        "virtual_bytes": 4410816
+      },
+      {
+        "name": ".rodata",
+        "file_bytes": 2560,
+        "virtual_bytes": 2496
+      },
+      {
+        "name": ".rdata",
+        "file_bytes": 2964992,
+        "virtual_bytes": 2964804
+      },
+      {
+        "name": ".data",
+        "file_bytes": 7168,
+        "virtual_bytes": 11984
+      },
+      {
+        "name": ".pdata",
+        "file_bytes": 189440,
+        "virtual_bytes": 189324
+      },
+      {
+        "name": ".fptable",
+        "file_bytes": 512,
+        "virtual_bytes": 256
+      },
+      {
+        "name": ".rsrc",
+        "file_bytes": 372224,
+        "virtual_bytes": 372096
+      },
+      {
+        "name": ".reloc",
+        "file_bytes": 13312,
+        "virtual_bytes": 13264
+      }
+    ]
+  },
+  {
+    "name": "Andromon-Host-0.5.1-Setup.exe",
+    "bytes": 2464314,
+    "sections": [
+      {
+        "name": ".text",
+        "file_bytes": 26624,
+        "virtual_bytes": 26398
+      },
+      {
+        "name": ".rdata",
+        "file_bytes": 5120,
+        "virtual_bytes": 4952
+      },
+      {
+        "name": ".data",
+        "file_bytes": 1536,
+        "virtual_bytes": 129912
+      },
+      {
+        "name": ".ndata",
+        "file_bytes": 0,
+        "virtual_bytes": 188416
+      },
+      {
+        "name": ".rsrc",
+        "file_bytes": 375808,
+        "virtual_bytes": 375504
+      }
+    ]
+  },
+  {
+    "name": "Andromon-Host-0.5.1-Portable.zip",
+    "bytes": 3143153,
+    "unpacked_bytes": 9603462,
+    "entries": [
+      {
+        "name": "andromon-host.exe",
+        "bytes": 7962112,
+        "compressed": 2847386
+      },
+      {
+        "name": "THIRD_PARTY_NOTICES.txt",
+        "bytes": 1197333,
+        "compressed": 89326
+      },
+      {
+        "name": "driver/MttVDD.dll",
+        "bytes": 388440,
+        "compressed": 181385
+      },
+      {
+        "name": "driver/MttVDD.cat",
+        "bytes": 13289,
+        "compressed": 9674
+      },
+      {
+        "name": "install-vdd.ps1",
+        "bytes": 9564,
+        "compressed": 2797
+      },
+      {
+        "name": "driver/vdd_settings.xml",
+        "bytes": 7772,
+        "compressed": 2248
+      },
+      {
+        "name": "configure-usb.ps1",
+        "bytes": 7370,
+        "compressed": 2424
+      },
+      {
+        "name": "configure-tablet-modes.ps1",
+        "bytes": 6103,
+        "compressed": 2156
+      },
+      {
+        "name": "driver/MttVDD.inf",
+        "bytes": 4132,
+        "compressed": 1169
+      },
+      {
+        "name": "display-layout.ps1",
+        "bytes": 4108,
+        "compressed": 1352
+      },
+      {
+        "name": "LICENSE-vdd.txt",
+        "bytes": 1093,
+        "compressed": 655
+      },
+      {
+        "name": "configure-firewall.ps1",
+        "bytes": 1083,
+        "compressed": 460
+      }
+    ]
+  }
+]

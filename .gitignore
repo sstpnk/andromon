@@ -1,5 +1,6 @@
 # --- Rust ---
 /target/
+/dist/
 **/target/
 *.pdb
 *.ilk
@@ -24,6 +25,7 @@ keystore.properties
 *.pvk
 *.pem
 *.key
+/android/signing/
 
 # --- Vendored driver binaries (fetched by script, not stored in git) ---
 /host/vendor/**
@@ -34,6 +36,10 @@ keystore.properties
 *.dmp
 logs/
 *.etl
+/host/acceptance-*-result.json
+/host/tablet-modes-*-result.json
+/host/artifacts-*.json
+/host/optimization-*/
 
 # --- Editors / OS ---
 .idea/

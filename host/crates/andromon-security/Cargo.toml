@@ -1,0 +1,19 @@
+[package]
+name = "andromon-security"
+description = "TLS identity for andromon host connections"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+andromon-trust = { path = "../andromon-trust" }
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+
+[dev-dependencies]
+tokio.workspace = true
+
+[lints]
+workspace = true

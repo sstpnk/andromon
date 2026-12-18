@@ -1,0 +1,59 @@
+{
+  "HostSha256": "8C3C50BD60460DDD11D534D8EC37B782200AEE506EAA78FBE084C4AC4BB2626D",
+  "TestsSha256": "D57F843AEDA444E0CE310E759BF472B957AE9A1F5E9471C01B62C12919F80600",
+  "IncludesSoftwareDecoder": true,
+  "Samples": [
+    {
+      "Encoder": "hardware",
+      "Mode": "1280x800",
+      "Seconds": 20,
+      "Fps": 29.99,
+      "CallbackToDecodeP95Ms": 8.24,
+      "PrivateMedian": 136839168,
+      "PrivatePeak": 147816448.0,
+      "WorkingMedian": 159748096,
+      "OwnerPrivateMedian": 134676480,
+      "WorkerPrivateMedian": 2162688,
+      "OwnerCpuSeconds": 2.921875
+    },
+    {
+      "Encoder": "hardware",
+      "Mode": "1920x1080",
+      "Seconds": 20,
+      "Fps": 29.86,
+      "CallbackToDecodeP95Ms": 12.3,
+      "PrivateMedian": 160952320,
+      "PrivatePeak": 165089280.0,
+      "WorkingMedian": 164024320,
+      "OwnerPrivateMedian": 158793728,
+      "WorkerPrivateMedian": 2158592,
+      "OwnerCpuSeconds": 3.109375
+    },
+    {
+      "Encoder": "software",
+      "Mode": "1280x800",
+      "Seconds": 20,
+      "Fps": 29.96,
+      "CallbackToDecodeP95Ms": 5.85,
+      "PrivateMedian": 106807296,
+      "PrivatePeak": 106971136.0,
+      "WorkingMedian": 128757760,
+      "OwnerPrivateMedian": 104648704,
+      "WorkerPrivateMedian": 2158592,
+      "OwnerCpuSeconds": 2.890625
+    },
+    {
+      "Encoder": "software",
+      "Mode": "1920x1080",
+      "Seconds": 20,
+      "Fps": 29.99,
+      "CallbackToDecodeP95Ms": 10.89,
+      "PrivateMedian": 139202560,
+      "PrivatePeak": 139251712.0,
+      "WorkingMedian": 156880896,
+      "OwnerPrivateMedian": 137043968,
+      "WorkerPrivateMedian": 2158592,
+      "OwnerCpuSeconds": 5.859375
+    }
+  ]
+}

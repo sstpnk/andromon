@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "protocol": 1,
+  "framing": [
+    {
+      "name": "control-ping",
+      "channel": "control",
+      "message_type": "0x01",
+      "payload_utf8": "{\"t\":\"ping\",\"mid\":1,\"ts\":42}",
+      "frame_hex": "0000001D017B2274223A2270696E67222C226D6964223A312C227473223A34327D"
+    },
+    {
+      "name": "media-idle-mark",
+      "channel": "media",
+      "message_type": "0x14",
+      "payload_hex": "",
+      "frame_hex": "0000000114"
+    }
+  ],
+  "rules": {
+    "byte_order": "big-endian",
+    "control_max_len": 65536,
+    "media_max_len": 16777216,
+    "invalid_len": 0
+  }
+}

@@ -1,0 +1,13 @@
+[package]
+name = "andromon-discovery"
+description = "LAN discovery beacon for andromon hosts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+mdns-sd = "0.21.5"

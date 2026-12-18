@@ -1,0 +1,26 @@
+[package]
+name = "andromon-stream"
+description = "Bounded capture and encode pipeline for andromon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+andromon-capture = { path = "../andromon-capture" }
+andromon-encode = { path = "../andromon-encode" }
+andromon-proto = { path = "../andromon-proto" }
+windows-capture = "2.0.1"
+
+[dev-dependencies]
+andromon-net = { path = "../andromon-net" }
+andromon-security = { path = "../andromon-security" }
+andromon-trust = { path = "../andromon-trust" }
+base64 = "0.23"
+openh264 = "0.9.8"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio.workspace = true
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+
+[lints]
+workspace = true

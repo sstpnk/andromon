@@ -1,0 +1,10 @@
+[package]
+name = "andromon-log"
+description = "Opt-in bounded diagnostic files for andromon processes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
