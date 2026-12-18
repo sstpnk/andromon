@@ -94,9 +94,8 @@ $extracted = Join-Path $work 'extracted'
 $process = Start-Process -FilePath $portableTest -ArgumentList '/S','/PORTABLE',('/D=' + $extracted) -WindowStyle Hidden -PassThru
 if (-not $process.WaitForExit(30000)) { Stop-Process -Id $process.Id -Force; throw 'Installer payload test timed out.' }
 if ($process.ExitCode -ne 0) { throw "Installer payload test failed: $($process.ExitCode)" }
-foreach ($file in (Get-ChildItem -LiteralPath $stage -Recurse -File)) {
-    $relative = $file.FullName.Substring($stage.Length + 1)
-    if ((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath (Join-Path $extracted $relative) -Algorithm SHA256).Hash) { throw "Installer payload mismatch: $relative" }
+foreach ($relative in (Get-ChildItem -LiteralPath $stage -Recurse -File -Name)) {
+    if ((Get-FileHash -LiteralPath (Join-Path $stage $relative) -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath (Join-Path $extracted $relative) -Algorithm SHA256).Hash) { throw "Installer payload mismatch: $relative" }
 }
 $zip = Join-Path $outputDirectory "Andromon-Host-$version-Portable.zip"
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -Force

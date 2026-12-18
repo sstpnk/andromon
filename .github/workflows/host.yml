@@ -1,6 +1,7 @@
 name: Windows host
 on:
   push:
+    branches: ['main']
     paths: ['host/**', 'tools/**', 'driver/LICENSE.upstream', '.github/workflows/host.yml']
   pull_request:
     paths: ['host/**', 'tools/**', 'driver/LICENSE.upstream', '.github/workflows/host.yml']
