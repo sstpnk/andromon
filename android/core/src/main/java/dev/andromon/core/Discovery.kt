@@ -51,6 +51,7 @@ class Discovery(context: Context, private val scope: CoroutineScope, private val
             val owned = linkedMapOf<NetworkLink, DatagramSocket>()
             val buffer = ByteArray(1024)
             var probeAt = 0L
+            var previousLinks: List<NetworkLink>? = null
             try {
                 while (isActive && generation == currentGeneration) {
                     if (System.nanoTime() >= probeAt) {
@@ -75,10 +76,14 @@ class Discovery(context: Context, private val scope: CoroutineScope, private val
                                 handler.post { if (wanted && generation == currentGeneration) status("Поиск по ${selected.name} недоступен: ${error.message}") }
                             }
                         }
-                        if (links.isEmpty()) handler.post {
-                            if (wanted && generation == currentGeneration) status(if (selected == ConnectionMode.USB)
-                                "USB-сеть не найдена. Подключите кабель и включите USB-модем на планшете."
-                                else "Подключите планшет к Wi-Fi для поиска компьютера.")
+                        if (links != previousLinks) {
+                            previousLinks = links
+                            handler.post {
+                                if (wanted && generation == currentGeneration) status(if (links.isEmpty()) {
+                                    if (selected == ConnectionMode.USB) "USB-сеть не найдена. Выполните шаги подготовки ниже."
+                                    else "Подключите планшет к Wi-Fi для поиска компьютера."
+                                } else "${if (selected == ConnectionMode.USB) "USB-сеть" else "Wi-Fi"} готова · поиск ПК…")
+                            }
                         }
                         probeAt = System.nanoTime() + 2_000_000_000L
                     }

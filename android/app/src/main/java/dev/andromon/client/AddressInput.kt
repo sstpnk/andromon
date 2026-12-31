@@ -19,6 +19,7 @@ class AddressInput(context: Context, onChange: (String) -> Unit, onSubmit: () ->
     private val border = GradientDrawable().apply { cornerRadius = dp(4).toFloat(); setColor(Color.TRANSPARENT) }
     private var updating = false
     private var error = false
+    private var palette = AppUi(context)
 
     init {
         background = border
@@ -50,6 +51,7 @@ class AddressInput(context: Context, onChange: (String) -> Unit, onSubmit: () ->
         }, LayoutParams(LayoutParams.WRAP_CONTENT, dp(18), Gravity.TOP or Gravity.START).apply { leftMargin = dp(12); topMargin = dp(2) })
         setOnClickListener { editor.requestFocus(); showKeyboard() }
         updateBorder()
+        restyle(palette)
     }
 
     fun update(value: String, hasError: Boolean) {
@@ -61,6 +63,13 @@ class AddressInput(context: Context, onChange: (String) -> Unit, onSubmit: () ->
         error = hasError; updateBorder()
     }
 
+    fun restyle(ui: AppUi) {
+        palette = ui
+        editor.setTextColor(ui.fg); editor.setHintTextColor(ui.muted)
+        (getChildAt(1) as TextView).setTextColor(ui.muted)
+        border.setColor(ui.surface); updateBorder()
+    }
+
     private fun showKeyboard() {
         editor.post {
             if (editor.isAttachedToWindow && editor.hasFocus())
@@ -68,6 +77,6 @@ class AddressInput(context: Context, onChange: (String) -> Unit, onSubmit: () ->
         }
     }
     private fun updateBorder() = border.setStroke(dp(if (editor.hasFocus()) 2 else 1),
-        if (error) 0xffffb4ab.toInt() else if (editor.hasFocus()) 0xff67d5b5.toInt() else 0xff9aafb8.toInt())
+        if (error) palette.problem else if (editor.hasFocus()) palette.fg else palette.border)
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 }

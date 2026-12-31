@@ -63,7 +63,7 @@ class MainActivity : Activity() {
                     (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(window.decorView.windowToken, 0)
                     discovery.stop()
                     client.connect(endpoint.copy(connectionMode = connectionMode), mode.oriented(getSharedPreferences("stream_overlay", MODE_PRIVATE).getBoolean("portrait", false)))
-                }, { mode -> connectionMode = mode; discovery.mode = mode; search() }, { search() })
+                }, { mode -> connectionMode = mode; discovery.mode = mode; search() }, { search() }, { applyWindowState(false) })
                 setContentView(connection)
                 connection?.hosts(hosts.values, searchStatus)
             }
@@ -83,10 +83,12 @@ class MainActivity : Activity() {
         client.resume()
     }
     override fun onStop() { foreground = false; discovery.stop(); client.pause(); super.onStop() }
-    override fun onDestroy() { connection?.close(); client.close(); uiScope.cancel(); super.onDestroy() }
+    override fun onDestroy() { connection?.close(); stream?.close(); client.close(); uiScope.cancel(); super.onDestroy() }
 
     @Suppress("DEPRECATION")
     private fun applyWindowState(streaming: Boolean) {
+        val ui = AppUi(this)
+        window.statusBarColor = ui.bg; window.navigationBarColor = ui.bg
         if (streaming) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
         if (Build.VERSION.SDK_INT >= 30) {
@@ -94,8 +96,11 @@ class MainActivity : Activity() {
             window.insetsController?.let { bars ->
                 bars.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 if (streaming) bars.hide(WindowInsets.Type.systemBars()) else bars.show(WindowInsets.Type.systemBars())
+                bars.setSystemBarsAppearance(if (!ui.dark && !streaming) WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS else 0,
+                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
             }
-        } else window.decorView.systemUiVisibility = if (streaming) View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION else 0
+        } else window.decorView.systemUiVisibility = if (streaming) View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            else (if (!ui.dark) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR else 0) or (if (!ui.dark && Build.VERSION.SDK_INT >= 26) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0)
     }
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)

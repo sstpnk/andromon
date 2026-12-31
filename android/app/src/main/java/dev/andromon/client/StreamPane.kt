@@ -2,292 +2,186 @@ package dev.andromon.client
 
 import android.app.AlertDialog
 import android.content.Context
-import android.graphics.*
-import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
-import android.os.SystemClock
+import android.graphics.Color
+import android.graphics.Rect
+import android.graphics.Typeface
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.TextUtils
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
+import android.text.style.StyleSpan
 import android.view.*
 import android.widget.*
 import dev.andromon.core.*
-import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.collect
-import org.json.JSONObject
 import kotlin.math.min
 
-/** Video and local controls are siblings, including on Android 6. */
+/** Video always fills the available surface; local controls stay above it. */
 class StreamPane(context: Context, private val client: SessionClient, private val selected: (VideoMode) -> Unit) : FrameLayout(context) {
+    private val ui = AppUi(context)
     private val video = VideoPane(context, client)
-    private val toolbar = LinearLayout(context)
-    private val menu = TextView(context)
-    private val status = TextView(context)
+    private val toolbar = ui.row()
+    private val status = ui.text("")
     private val preferences = context.getSharedPreferences("stream_overlay", Context.MODE_PRIVATE)
-    private val size = dp(48)
-    private val margin = dp(12)
+    private val size = ui.dp(48)
+    private val margin = ui.dp(12)
     private var state = ClientState()
     private var popup: PopupWindow? = null
     private var dialog: AlertDialog? = null
-    private var scroll: ScrollView? = null
-    private var pointerJob: Job? = null
-    private var touchTarget: View? = null
-    private var downTime = 0L
-    private var cursorRoot: View? = null
-    private val cursor = RemoteCursor()
     private var trackpad = preferences.getBoolean("trackpad", false)
-    private val image: Rect get() = video.imageBounds
+    private val bounds get() = Rect(0, 0, width, height)
 
     init {
-        addView(video, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        toolbar.gravity = Gravity.CENTER_VERTICAL
-        toolbar.isClickable = true
-        toolbar.background = GradientDrawable().apply { setColor(0xdd18303b.toInt()); cornerRadius = dp(12).toFloat() }
-        toolbar.elevation = dp(4).toFloat()
-        menu.text = "☰"; menu.textSize = 25f; menu.setTextColor(Color.WHITE)
-        menu.gravity = Gravity.CENTER; menu.includeFontPadding = false
-        menu.contentDescription = "Меню компьютера"; menu.setOnClickListener { openMenu() }
-        toolbar.addView(menu, LinearLayout.LayoutParams(size, size))
-        status.textSize = 14f; status.setTextColor(Color.WHITE)
+        addView(video, LayoutParams(-1, -1))
+        toolbar.isClickable = true; toolbar.background = ui.shape(radius = 7)
+        toolbar.addView(ui.iconButton("Открыть меню сеанса", R.drawable.ic_menu_2) { openMenu() }, LinearLayout.LayoutParams(size, size))
         status.isSingleLine = true; status.ellipsize = TextUtils.TruncateAt.END
-        status.gravity = Gravity.CENTER_VERTICAL; status.includeFontPadding = false
-        status.setPadding(0, 0, margin, 0)
-        toolbar.addView(status, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, size))
-        addView(toolbar, LayoutParams(LayoutParams.WRAP_CONTENT, size))
-        applyDetails()
+        status.gravity = Gravity.CENTER_VERTICAL; status.setPadding(0, 0, margin, 0)
+        toolbar.addView(status, LinearLayout.LayoutParams(-2, size))
+        addView(toolbar, LayoutParams(-2, size))
     }
-
-    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
-
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        pointerJob = CoroutineScope(Dispatchers.Main.immediate).launch { client.remotePointer.collect { pointer(it) } }
-    }
-
-    override fun onDetachedFromWindow() {
-        pointerJob?.cancel(); pointerJob = null
-        closeMenus(); clearCursor()
-        super.onDetachedFromWindow()
-    }
+    override fun onDetachedFromWindow() { close(); super.onDetachedFromWindow() }
+    fun close() { popup?.dismiss(); popup = null; dialog?.dismiss(); dialog = null }
 
     fun update(value: ClientState) {
         if (value.notice.isNotEmpty() && value.notice != state.notice) Toast.makeText(context, value.notice, Toast.LENGTH_LONG).show()
-        state = value
-        video.trackpad = trackpad
-        video.videoSize(value.width, value.height)
-        status.text = "${value.host} · ${value.width}×${value.height} · ${value.fps} fps · ${value.bitrateKbps / 1000.0} Мбит/с · ${value.mediaTransport}"
-        post { position(); publish() }
+        state = value; video.trackpad = trackpad; video.videoSize(value.width, value.height)
+        updateDetails(); post { position() }
     }
-
-    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-        super.onLayout(changed, left, top, right, bottom)
-        position(); publish()
-    }
-
-    private fun position() {
-        val rect = image
-        if (rect.width() <= 0 || rect.height() <= 0) return
-        val maxDetailsWidth = (rect.width() - size - margin * 2).coerceAtLeast(1)
-        if (status.maxWidth != maxDetailsWidth) status.maxWidth = maxDetailsWidth
-        val corner = preferences.getInt("corner", 0).coerceIn(0, 3)
-        val placement = OverlayPlacement.inside(ImageArea(rect.left, rect.top, rect.right, rect.bottom),
-            toolbar.width.coerceAtLeast(size), size, margin, corner)
-        val next = LayoutParams(LayoutParams.WRAP_CONTENT, size, Gravity.TOP or Gravity.LEFT).apply {
-            leftMargin = placement.left
-            topMargin = placement.top
+    private fun updateDetails() {
+        val name = state.host.ifBlank { "ПК" }
+        status.text = SpannableStringBuilder(name).apply {
+            setSpan(StyleSpan(Typeface.BOLD), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (preferences.getBoolean("details", true)) {
+                val start = length
+                append("   ${state.width}×${state.height} · ${state.fps} fps · ${state.mediaTransport}")
+                setSpan(ForegroundColorSpan(ui.muted), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(RelativeSizeSpan(.86f), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
         }
+    }
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) { super.onLayout(changed, left, top, right, bottom); position() }
+    private fun position() {
+        val rect = bounds
+        if (rect.width() <= 0 || rect.height() <= 0) return
+        val max = (rect.width() - size - margin * 2).coerceAtLeast(1)
+        if (status.maxWidth != max) status.maxWidth = max
+        val placement = OverlayPlacement.inside(ImageArea(rect.left, rect.top, rect.right, rect.bottom), toolbar.width.coerceAtLeast(size), size,
+            margin, preferences.getInt("corner", 0).coerceIn(0, 3))
         val old = toolbar.layoutParams as LayoutParams
-        if (old.gravity != next.gravity || old.leftMargin != next.leftMargin || old.topMargin != next.topMargin ||
-            old.rightMargin != next.rightMargin || old.bottomMargin != next.bottomMargin) toolbar.layoutParams = next
+        if (old.gravity != (Gravity.TOP or Gravity.LEFT) || old.leftMargin != placement.left || old.topMargin != placement.top)
+            toolbar.layoutParams = LayoutParams(-2, size, Gravity.TOP or Gravity.LEFT).apply { leftMargin = placement.left; topMargin = placement.top }
     }
-
-    private fun applyDetails() { status.visibility = if (preferences.getBoolean("details", true)) VISIBLE else GONE }
-
-    private fun publish() {
-        val rect = image
-        if (!isAttachedToWindow || rect.width() <= 0 || rect.height() <= 0 || menu.width <= 0) return
-        val root = IntArray(2); val button = IntArray(2)
-        getLocationOnScreen(root); menu.getLocationOnScreen(button)
-        val x = (button[0] - root[0] - rect.left).toDouble() / rect.width()
-        val y = (button[1] - root[1] - rect.top).toDouble() / rect.height()
-        if (x < 0 || y < 0 || x + menu.width.toDouble() / rect.width() > 1.001 || y + menu.height.toDouble() / rect.height() > 1.001) return
-        client.overlay(x.coerceIn(0.0, 1.0), y.coerceIn(0.0, 1.0),
-            (x + menu.width.toDouble() / rect.width()).coerceIn(0.0, 1.0),
-            (y + menu.height.toDouble() / rect.height()).coerceIn(0.0, 1.0), popup != null || dialog != null)
-    }
-
-    private fun closeMenus() {
-        popup?.dismiss(); popup = null
-        dialog?.dismiss(); dialog = null
-        scroll = null; clearCursor()
-    }
-
-    private fun row(title: String, action: () -> Unit): TextView = TextView(context).apply {
-        text = title; textSize = 16f; setTextColor(Color.WHITE); gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(20), 0, dp(20), 0); minHeight = size; isClickable = true
-        setOnClickListener { action() }
-    }
-
     private fun openMenu() {
-        closeMenus()
-        val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        content.addView(row("Отправить команды") { commands() })
-        content.addView(row("Настройки подключения") { connection() })
-        content.addView(row("Настройка плашки") { overlaySettings() })
-        content.addView(row("Отключить") { closeMenus(); client.disconnect() })
-        val popupWidth = min(dp(280), image.width() - margin * 2).coerceAtLeast(size)
-        val next = PopupWindow(content, popupWidth, LayoutParams.WRAP_CONTENT, true).apply {
-            setBackgroundDrawable(GradientDrawable().apply { setColor(0xff18303b.toInt()); cornerRadius = dp(10).toFloat() })
-            elevation = dp(8).toFloat(); isOutsideTouchable = true
+        close()
+        val content = ui.column().apply { setPadding(ui.dp(6), ui.dp(6), ui.dp(6), ui.dp(6)) }
+        fun item(title: String, icon: Int, action: () -> Unit) {
+            content.addView(ui.row().apply {
+                minimumHeight = size; setPadding(ui.dp(10), 0, ui.dp(10), 0)
+                background = ui.touch(Color.TRANSPARENT, Color.TRANSPARENT)
+                addView(ui.iconView(icon), LinearLayout.LayoutParams(ui.dp(22), ui.dp(22)).apply { marginEnd = ui.dp(12) })
+                addView(ui.text(title), LinearLayout.LayoutParams(0, -2, 1f))
+                if (title != "Отключить") addView(ui.iconView(R.drawable.ic_chevron_right, ui.muted), LinearLayout.LayoutParams(ui.dp(16), ui.dp(16)))
+                isClickable = true; isFocusable = true; setOnClickListener { action() }
+            })
+        }
+        item("Отправить команды", R.drawable.ic_keyboard) { commands() }
+        item("Настройки подключения", R.drawable.ic_settings) { connection() }
+        item("Настройка плашки", R.drawable.ic_devices) { overlaySettings() }
+        content.addView(ui.divider())
+        item("Отключить", R.drawable.ic_player_stop) { close(); client.disconnect() }
+        val rect = bounds
+        val popupWidth = min(ui.dp(288), rect.width()-margin*2).coerceAtLeast(size)
+        val next = PopupWindow(content, popupWidth, -2, true).apply {
+            setBackgroundDrawable(ui.shape(radius = 8)); elevation = ui.dp(4).toFloat(); isOutsideTouchable = true
             inputMethodMode = PopupWindow.INPUT_METHOD_NOT_NEEDED
         }
-        popup = next
-        next.setOnDismissListener { if (popup === next) { popup = null; clearCursor(); publish() } }
+        popup = next; next.setOnDismissListener { if (popup === next) popup = null }
+        val popupHeight = size*4 + ui.dp(13)
+        val x = toolbar.left.coerceIn(margin, (rect.right-popupWidth-margin).coerceAtLeast(margin))
+        val preferred = if (toolbar.top > height/2) toolbar.top-popupHeight-ui.dp(6) else toolbar.bottom+ui.dp(6)
+        val y = preferred.coerceIn(margin, (rect.bottom-popupHeight-margin).coerceAtLeast(margin))
         val location = IntArray(2); getLocationOnScreen(location)
-        val rect = image; val popupHeight = size * 4
-        val x = toolbar.left.coerceIn(rect.left + margin, (rect.right - popupWidth - margin).coerceAtLeast(rect.left + margin))
-        val preferred = if (toolbar.top > height / 2) toolbar.top - popupHeight else toolbar.bottom
-        val y = preferred.coerceIn(rect.top + margin, (rect.bottom - popupHeight - margin).coerceAtLeast(rect.top + margin))
-        next.showAtLocation(this, Gravity.TOP or Gravity.LEFT, location[0] + x, location[1] + y)
-        publish()
+        next.showAtLocation(this, Gravity.TOP or Gravity.LEFT, location[0]+x, location[1]+y)
     }
-
-    private fun modal(title: String, build: (LinearLayout) -> Unit) {
-        closeMenus()
-        val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(12), 0) }
-        val bounded = object : ScrollView(context) {
-            override fun onMeasure(w: Int, h: Int) {
-                val limit = (image.height() - dp(180)).coerceAtLeast(dp(96))
-                super.onMeasure(w, MeasureSpec.makeMeasureSpec(min(MeasureSpec.getSize(h).takeIf { it > 0 } ?: limit, limit), MeasureSpec.AT_MOST))
-            }
-        }
-        bounded.addView(body); build(body)
-        scroll = bounded
-        val next = AlertDialog.Builder(context, android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle(title).setView(bounded).setPositiveButton("Готово", null).create()
-        dialog = next
-        next.setOnDismissListener { if (dialog === next) { dialog = null; scroll = null; clearCursor(); publish() } }
-        next.show()
+    private fun modal(title: String, width: Int = 440, build: (LinearLayout) -> Unit) {
+        close()
+        val next = ui.modal(title, width, height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels) { body, _ -> build(body) }
+        dialog = next; next.setOnDismissListener { if (dialog === next) dialog = null }
+        @Suppress("DEPRECATION")
         next.window?.decorView?.systemUiVisibility = rootView.systemUiVisibility
-        next.window?.setLayout(min(dp(480), image.width() - margin * 2).coerceAtLeast(dp(180)), LayoutParams.WRAP_CONTENT)
-        next.window?.decorView?.post { publish() }
     }
-
-    private fun radio(body: LinearLayout, title: String, checked: Boolean, enabled: Boolean = true, action: () -> Unit) {
-        body.addView(RadioButton(context).apply {
-            text = title; isChecked = checked; isEnabled = enabled; minHeight = size
-            setTextColor(Color.WHITE); setOnClickListener { if (!checked) action() }
+    private fun commands(): Unit = modal("Отправить команды", 360) { body ->
+        body.addView(ui.button("Правая кнопка", R.drawable.ic_mouse) { client.rightClick(); close() }, LinearLayout.LayoutParams(-2, -2))
+        body.addView(ui.row().apply {
+            setPadding(0, ui.dp(8), 0, 0)
+            addView(ui.button("Esc", R.drawable.ic_keyboard) { client.tapKey(0x1b); close() }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = ui.dp(8) })
+            addView(ui.button("Win", R.drawable.ic_keyboard) { client.tapKey(0x5b); close() })
         })
+        body.addView(ui.text("Команда отправляется на подключённый ПК.", 12f, true), LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(16) })
     }
-
-    private fun commands(): Unit = modal("Отправить команды") { body ->
-        body.addView(row("Правая кнопка мыши") { client.rightClick(); closeMenus() })
-        body.addView(row("Esc") { client.tapKey(0x1b); closeMenus() })
-        body.addView(row("Win") { client.tapKey(0x5b); closeMenus() })
-    }
-
     private fun connection(): Unit = modal("Настройки подключения") { body ->
-        body.addView(CheckBox(context).apply {
-            text = "Диагностические журналы"; setTextColor(Color.WHITE); minHeight = size
-            isChecked = DiagnosticLog.isEnabled(context)
-            var restoring = false
-            setOnCheckedChangeListener { button, checked ->
-                if (restoring) return@setOnCheckedChangeListener
-                try { DiagnosticLog.setEnabled(context, checked) }
-                catch (error: java.io.IOException) {
-                    restoring = true; button.isChecked = !checked; restoring = false
-                    Toast.makeText(context, error.message, Toast.LENGTH_LONG).show()
-                }
-            }
-        })
-        body.addView(row("Разрешение экрана · ${state.width}×${state.height}") { resolution() })
-        body.addView(row("Поворот экрана") { orientation() })
-        body.addView(row("Качество · ${qualityLabel()}") { quality() })
-        body.addView(row(if (trackpad) "Ввод · трекпад" else "Ввод · тач") {
-            trackpad = !trackpad; video.trackpad = trackpad
-            preferences.edit().putBoolean("trackpad", trackpad).apply(); connection()
+        body.addView(ui.setting("Разрешение экрана", "${state.width}×${state.height}", R.drawable.ic_devices) { resolution() }); body.addView(ui.divider())
+        body.addView(ui.setting("Поворот экрана", if (state.width < state.height) "Портретная" else "Альбомная", R.drawable.ic_rotate) { orientation() }); body.addView(ui.divider())
+        body.addView(ui.setting("Качество", qualityLabel(), R.drawable.ic_network) { quality() }); body.addView(ui.divider())
+        body.addView(ui.setting("Управление", if (trackpad) "Трекпад" else "Касание", R.drawable.ic_hand_move) { input() }); body.addView(ui.divider())
+        body.addView(ui.check("Диагностические журналы", DiagnosticLog.isEnabled(context)) { checked ->
+            try { DiagnosticLog.setEnabled(context, checked) }
+            catch (error: java.io.IOException) { Toast.makeText(context, error.message, Toast.LENGTH_LONG).show(); connection() }
         })
     }
-
     private fun resolution(): Unit = modal("Разрешение экрана") { body ->
-        for (mode in VideoMode.choices) radio(body, mode.label, state.width == mode.width && state.height == mode.height || state.height == mode.width && state.width == mode.height,
-            !state.changingMode && !state.mirrored) {
-            selected(mode); client.resolution(mode.oriented(state.width < state.height)); closeMenus()
-        }
-        if (state.mirrored) body.addView(row("При дублировании разрешение задаётся в Windows") {})
+        val group = RadioGroup(context)
+        for (mode in VideoMode.choices) group.addView(ui.radio(mode.label,
+            state.width == mode.width && state.height == mode.height || state.height == mode.width && state.width == mode.height,
+            !state.changingMode && !state.mirrored) { selected(mode); client.resolution(mode.oriented(state.width < state.height)); close() }.apply { id = View.generateViewId() })
+        body.addView(group)
+        if (state.mirrored) body.addView(ui.text("При дублировании разрешение задаётся в Windows.", 12f, true))
     }
-
-    private fun orientation(): Unit = modal("Поворот экрана") { body ->
-        for ((portrait, title) in listOf(false to "Альбомная", true to "Портретная")) {
-            radio(body, title, (state.width < state.height) == portrait, !state.changingMode && !state.mirrored) {
-                preferences.edit().putBoolean("portrait", portrait).apply()
-                val base = VideoMode.saved(maxOf(state.width, state.height), minOf(state.width, state.height))
-                client.resolution(base.oriented(portrait)); closeMenus()
-            }
-        }
+    private fun orientation(): Unit = modal("Поворот экрана", 360) { body ->
+        val group = RadioGroup(context)
+        for ((portrait, title) in listOf(false to "Альбомная", true to "Портретная")) group.addView(ui.radio(title, (state.width < state.height) == portrait, !state.changingMode && !state.mirrored) {
+            preferences.edit().putBoolean("portrait", portrait).apply()
+            val base = VideoMode.saved(maxOf(state.width, state.height), minOf(state.width, state.height))
+            client.resolution(base.oriented(portrait)); close()
+        }.apply { id = View.generateViewId() })
+        body.addView(group)
     }
-
     private fun qualityLabel() = when (preferences.getString("quality", "auto")) { "low" -> "Экономичное"; "high" -> "Высокое"; else -> "Автоматически" }
     private fun quality(): Unit = modal("Качество") { body ->
-        for ((mode, title) in listOf("auto" to "Автоматически · по состоянию Wi-Fi", "low" to "Экономичное · 4 Мбит/с, 20 fps", "high" to "Высокое · 12 Мбит/с, 30 fps")) {
-            radio(body, title, preferences.getString("quality", "auto") == mode, !state.changingMode) {
-                preferences.edit().putString("quality", mode).apply(); client.setQuality(mode); closeMenus()
-            }
-        }
+        val group = RadioGroup(context)
+        for ((mode, title) in listOf("auto" to "Автоматически · по состоянию соединения", "low" to "Экономичное · 4 Мбит/с, 20 fps", "high" to "Высокое · 12 Мбит/с, 30 fps")) group.addView(ui.radio(title, preferences.getString("quality", "auto") == mode, !state.changingMode) {
+            preferences.edit().putString("quality", mode).apply(); client.setQuality(mode); close()
+        }.apply { id = View.generateViewId() })
+        body.addView(group)
     }
-
+    private fun input(): Unit = modal("Управление", 360) { body ->
+        val group = RadioGroup(context)
+        for ((enabled, title) in listOf(false to "Касание", true to "Трекпад")) group.addView(ui.radio(title, trackpad == enabled) {
+            trackpad = enabled; video.trackpad = enabled; preferences.edit().putBoolean("trackpad", enabled).apply(); close()
+        }.apply { id = View.generateViewId() })
+        body.addView(group)
+    }
     private fun overlaySettings(): Unit = modal("Настройка плашки") { body ->
-        listOf("Левый нижний", "Правый нижний", "Левый верхний", "Правый верхний").forEachIndexed { index, title ->
-            radio(body, title, preferences.getInt("corner", 0) == index) {
-                preferences.edit().putInt("corner", index).apply(); position(); overlaySettings()
-            }
+        body.addView(ui.text("Положение на экране", 12f, true)); body.addView(ui.space(8))
+        val radios = mutableListOf<Pair<Int, RadioButton>>()
+        for (row in listOf(listOf(2 to "Слева вверху", 3 to "Справа вверху"), listOf(0 to "Слева внизу", 1 to "Справа внизу"))) {
+            body.addView(ui.row().apply {
+                for ((index, title) in row) {
+                    val radio = ui.radio(title, preferences.getInt("corner", 0) == index) {
+                        preferences.edit().putInt("corner", index).apply()
+                        for ((value, button) in radios) button.isChecked = value == index
+                        position()
+                    }.apply { textSize = 13f }
+                    radios += index to radio
+                    addView(radio, LinearLayout.LayoutParams(0, -2, 1f))
+                }
+            })
         }
-        body.addView(CheckBox(context).apply {
-            text = "Показать детали подключения"; setTextColor(Color.WHITE); minHeight = size
-            isChecked = preferences.getBoolean("details", true)
-            setOnCheckedChangeListener { _, checked -> preferences.edit().putBoolean("details", checked).apply(); applyDetails(); post { publish() } }
+        body.addView(ui.space(8))
+        body.addView(ui.check("Показать детали подключения", preferences.getBoolean("details", true)) { checked ->
+            preferences.edit().putBoolean("details", checked).apply(); updateDetails(); post { position() }
         })
-    }
-
-    private fun clearCursor() { cursorRoot?.overlay?.remove(cursor); cursorRoot = null }
-    private fun pointer(event: JSONObject) {
-        val action = event.optString("action")
-        val rect = image
-        val location = IntArray(2); getLocationOnScreen(location)
-        val x = location[0] + rect.left + event.optDouble("x").toFloat() * (rect.width() - 1)
-        val y = location[1] + rect.top + event.optDouble("y").toFloat() * (rect.height() - 1)
-        val active = dialog?.window?.decorView ?: popup?.contentView
-        if (active != null) {
-            if (cursorRoot !== active) { clearCursor(); cursorRoot = active; active.overlay.add(cursor) }
-            val origin = IntArray(2); active.getLocationOnScreen(origin)
-            cursor.x = x - origin[0]; cursor.y = y - origin[1]
-            cursor.setBounds(0, 0, active.width, active.height); cursor.invalidateSelf()
-        } else clearCursor()
-        if (action == "wheel") { scroll?.smoothScrollBy(0, (-event.optDouble("wheel") * dp(48)).toInt()); return }
-        if (action == "move" && touchTarget == null) return
-        if (action == "down" && active != null) {
-            val origin = IntArray(2); active.getLocationOnScreen(origin)
-            if (x < origin[0] || x >= origin[0] + active.width || y < origin[1] || y >= origin[1] + active.height) {
-                closeMenus(); touchTarget = null; return
-            }
-        }
-        if (action == "down") { touchTarget = active ?: menu; downTime = SystemClock.uptimeMillis() }
-        val target = touchTarget ?: return
-        val origin = IntArray(2); target.getLocationOnScreen(origin)
-        val code = when (action) { "down" -> MotionEvent.ACTION_DOWN; "up" -> MotionEvent.ACTION_UP; "cancel" -> MotionEvent.ACTION_CANCEL; else -> MotionEvent.ACTION_MOVE }
-        val touch = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), code, x - origin[0], y - origin[1], 0)
-        try { if (target.isAttachedToWindow) target.dispatchTouchEvent(touch) } finally { touch.recycle() }
-        if (action == "up" || action == "cancel") touchTarget = null
-    }
-
-    private class RemoteCursor : Drawable() {
-        var x = 0f; var y = 0f
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        override fun draw(canvas: Canvas) {
-            val path = Path().apply { moveTo(x, y); lineTo(x + 2, y + 21); lineTo(x + 8, y + 15); lineTo(x + 17, y + 14); close() }
-            paint.style = Paint.Style.FILL; paint.color = Color.WHITE; canvas.drawPath(path, paint)
-            paint.style = Paint.Style.STROKE; paint.strokeWidth = 2f; paint.color = Color.BLACK; canvas.drawPath(path, paint)
-        }
-        override fun setAlpha(alpha: Int) { paint.alpha = alpha }
-        override fun setColorFilter(filter: ColorFilter?) { paint.colorFilter = filter }
-        @Deprecated("Drawable opacity") override fun getOpacity() = PixelFormat.TRANSLUCENT
+        body.addView(ui.text("Меню и имя ПК остаются видимыми.", 12f, true))
     }
 }

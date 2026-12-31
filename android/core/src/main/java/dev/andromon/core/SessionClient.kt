@@ -16,8 +16,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -57,8 +55,6 @@ class SessionClient(context: Context) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutableState = MutableStateFlow(ClientState())
     val state = mutableState.asStateFlow()
-    private val pointerEvents = MutableSharedFlow<JSONObject>(extraBufferCapacity = 64)
-    val remotePointer = pointerEvents.asSharedFlow()
     private val sockets = CopyOnWriteArrayList<Socket>()
     @Volatile private var mediaReceiver: MediaReceiver? = null
     private val mids = AtomicLong()
@@ -78,8 +74,6 @@ class SessionClient(context: Context) : AutoCloseable {
     private var lastHostMid = 0L
     @Volatile private var desiredMode = VideoMode.default
     @Volatile private var qualityMode = app.getSharedPreferences("stream_overlay", Context.MODE_PRIVATE).getString("quality", "auto") ?: "auto"
-    @Volatile private var overlayLayout: JSONObject? = null
-    @Volatile private var remoteUiSupported = false
 
     fun connect(endpoint: Endpoint, preferredMode: VideoMode = VideoMode.default) {
         if (job?.isCompleted == false) return
@@ -206,7 +200,6 @@ class SessionClient(context: Context) : AutoCloseable {
             saved?.let { store.save(endpoint, it); diagnostics.record("TRUST_REUSED identity_confirmed=true") }
         }
         val hostName = hello.getString("name")
-        remoteUiSupported = hello.optJSONArray("features")?.let { values -> (0 until values.length()).any { values.optString(it) == "remote_ui" } } ?: false
         mutableState.update { it.copy(host = hostName, message = "Сопряжение с $hostName") }
 
         suspend fun pair(): TrustStore.Entry {
@@ -299,8 +292,7 @@ class SessionClient(context: Context) : AutoCloseable {
                 val reply = read()
                 when (reply.optString("t")) {
                     "pong" -> if (reply.has("ts")) rttMs.set((SystemClock.elapsedRealtime() - reply.optLong("ts")).coerceIn(0, 60000))
-                    "ui_pointer" -> pointerEvents.emit(reply)
-                    "video_params", "mode_changed", "ui_ready" -> Unit
+                    "video_params", "mode_changed" -> Unit
                     else -> if (reply.has("err")) {
                         if (reply.optString("err") == "E_MODE") mutableState.update { it.copy(changingMode = false, message = "Этот режим экрана недоступен. Сохранён текущий режим.") }
                         else if (reply.optString("err") == "E_INPUT") {
@@ -335,7 +327,6 @@ class SessionClient(context: Context) : AutoCloseable {
                 previous = count
                 if (SystemClock.elapsedRealtime() >= feedbackAfter.get()) commands.send(message("stats").put("fps", state.value.fps).put("decoded", count)
                     .put("dropped", state.value.dropped).put("queue_ms", (decoder.queueMs + mediaLagMicros.get() / 1000.0).coerceIn(0.0, 60000.0)).put("rtt_ms", rttMs.get()).put("jitter_ms", (jitterMicros.get() / 1000.0).coerceIn(0.0, 60000.0)))
-                if (remoteUiSupported) overlayLayout?.let { commands.send(JSONObject(it.toString())) }
                 delay(2000)
             }
         }
@@ -484,7 +475,7 @@ class SessionClient(context: Context) : AutoCloseable {
     }
     private fun readable(error: Exception): String = when (error) {
         is javax.net.ssl.SSLException -> "Не удалось проверить защищённое соединение: ${error.message}"
-        is java.net.ConnectException -> "Нет подключения к хосту. Проверьте адрес, запуск хоста и частную сеть Windows."
+        is java.net.ConnectException -> "Хост не отвечает. Проверьте адрес выбранного режима и статус TCP-портов в хосте. При необходимости откройте там настройки подключения (значок сети справа)."
         is java.io.EOFException -> "Компьютер завершил сеанс. Можно подключиться снова."
         else -> error.message ?: error.javaClass.simpleName
     }
@@ -584,10 +575,6 @@ class SessionClient(context: Context) : AutoCloseable {
         val low = mode == "low"
         send(message("quality").put("max_bitrate_kbps", if (low) 4000 else 12000).put("max_fps", if (low) 20 else 30)
             .put("codec", "h264").put("automatic", mode == "auto"))
-    }
-    fun overlay(left: Double, top: Double, right: Double, bottom: Double, modal: Boolean) {
-        val next = message("ui_layout").put("left", left).put("top", top).put("right", right).put("bottom", bottom).put("modal", modal)
-        if (overlayLayout?.toString() != next.toString()) { overlayLayout = next; if (remoteUiSupported) send(JSONObject(next.toString())) }
     }
     fun requestKeyframe() {
         val now = SystemClock.elapsedRealtime()

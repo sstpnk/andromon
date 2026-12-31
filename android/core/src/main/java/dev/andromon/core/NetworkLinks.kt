@@ -28,10 +28,13 @@ data class NetworkLink(val name: String, val address: Inet4Address, val prefix: 
 }
 
 object NetworkLinks {
-    fun kind(name: String): ConnectionMode? = when {
-        name.startsWith("rndis") || name.startsWith("usb") || name.startsWith("ncm") -> ConnectionMode.USB
-        name.startsWith("wlan") || name.startsWith("wifi") || name.startsWith("eth") -> ConnectionMode.WIFI
-        else -> null
+    fun kind(interfaceName: String): ConnectionMode? {
+        val name = interfaceName.lowercase(java.util.Locale.ROOT)
+        return when {
+            name.startsWith("rndis") || name.startsWith("usb") || name.startsWith("ncm") -> ConnectionMode.USB
+            name.startsWith("wlan") || name.startsWith("wifi") || name.startsWith("eth") -> ConnectionMode.WIFI
+            else -> null
+        }
     }
     fun current(mode: ConnectionMode): List<NetworkLink> = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
         .filter { it.isUp && !it.isLoopback && kind(it.name) == mode }
@@ -43,10 +46,13 @@ object NetworkLinks {
 
     fun bind(endpoint: Endpoint, mode: ConnectionMode): Endpoint {
         val remote = InetAddress.getByName(endpoint.address)
-        val link = current(mode).firstOrNull { it.contains(remote) }
-            ?: throw NetworkRouteException(if (mode == ConnectionMode.USB)
-                "Нет USB-сети до этого ПК. Подключите кабель и настройте USB на хосте."
-                else "Адрес компьютера недоступен через Wi-Fi планшета.")
+        val links = current(mode)
+        val link = links.firstOrNull { it.contains(remote) }
+            ?: throw NetworkRouteException(if (mode == ConnectionMode.USB) {
+                if (links.isEmpty()) "USB-сеть не включена. Выполните шаги подготовки USB на этом экране."
+                else "USB-сеть включена, но адрес ПК ${endpoint.address} вне её подсети. Выберите ПК в поиске USB или введите USB-адрес из окна хоста."
+            } else if (links.isEmpty()) "На планшете нет подключения Wi-Fi. Включите Wi-Fi и подключитесь к той же сети, что и ПК."
+            else "Адрес компьютера недоступен через Wi-Fi планшета. Укажите Wi-Fi / LAN адрес из окна хоста.")
         return endpoint.copy(localAddress = link.address.hostAddress, connectionMode = mode)
     }
 }

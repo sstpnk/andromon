@@ -23,7 +23,7 @@ try {
     }
     $gradleArguments = @('--no-daemon','--console=plain')
     if ($Offline) { $gradleArguments += '--offline' }
-    if ($Verify) { $gradleArguments += @(':core:testReleaseUnitTest',':core:lintRelease',':app:lintRelease') }
+    if ($Verify) { $gradleArguments += @(':core:testReleaseUnitTest',':app:testReleaseUnitTest',':core:lintRelease',':app:lintRelease') }
     $gradleArguments += ':app:assembleRelease'
     & .\gradlew.bat @gradleArguments
     if ($LASTEXITCODE -ne 0) { throw 'Android release build failed.' }

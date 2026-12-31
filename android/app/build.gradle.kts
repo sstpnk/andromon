@@ -9,8 +9,8 @@ android {
         applicationId = "dev.andromon.client"
         minSdk = 23
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.1.0"
+        versionCode = 14
+        versionName = "0.1.1"
     }
     signingConfigs {
         create("localRelease") {
@@ -34,8 +34,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    testOptions.unitTests.isIncludeAndroidResources = true
 }
 dependencies {
     implementation(project(":core"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
 }
