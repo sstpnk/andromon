@@ -1,0 +1,4 @@
+# Preserve the upstream SVG bytes used by the pinned icon-export checks.
+/assets/icons/tabler/*.svg text eol=lf
+/assets/icons/tabler/manifest.json text eol=lf
+/assets/icons/tabler/atlas.bin binary
