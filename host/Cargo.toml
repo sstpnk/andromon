@@ -19,7 +19,7 @@ resolver = "3"
 edition = "2024"
 license = "MIT"
 rust-version = "1.89"
-version = "0.1.0"
+version = "0.1.1"
 
 [workspace.dependencies]
 serde = { version = "1.0.228", features = ["derive"] }
@@ -27,7 +27,7 @@ serde_json = "1.0.149"
 tokio = { version = "1.53.2", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "time"] }
 rand_core = { version = "0.6.4", features = ["getrandom"] }
 sha2 = "0.10.9"
-windows = { version = "0.62.2", features = ["Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_System_Ole", "Win32_UI_HiDpi", "Win32_Globalization", "Win32_Devices_Display", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62.2", features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Networking_WinHttp", "Win32_UI_Controls", "Win32_Graphics_Dwm", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_System_Ole", "Win32_UI_HiDpi", "Win32_Globalization", "Win32_Devices_Display", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

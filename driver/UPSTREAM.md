@@ -11,3 +11,13 @@ the Windows Driver Kit, the matching Windows SDK and Microsoft's Windows Driver
 Frameworks headers (upstream submodule at `ThirdParty/Windows-Driver-Frameworks`).
 Any local modification invalidates the upstream signature and needs a separately
 signed driver package before normal Windows installation.
+
+## On-demand backend (0.1.1)
+
+The host uses an original Rust controller for the public SudoVDA
+per-monitor IOCTL ABI. The unmodified SudoVDA package is extracted from official
+Apollo 0.4.6 by `tools/fetch-hotplug-vdd.ps1`. This does not run Apollo or copy
+its application implementation. See `LICENSE.sudovda` and
+[`docs/VDD_ON_DEMAND.md`](../docs/VDD_ON_DEMAND.md) for exact sources, hashes,
+publisher trust and acceptance gates. The MttVDD sources above remain the legacy
+reference; their presence does not mean they have been modified and re-signed.

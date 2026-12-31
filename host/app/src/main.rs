@@ -7,9 +7,9 @@ mod config;
 mod driver_setup;
 #[cfg(test)]
 mod e2e;
+mod health;
 mod i18n;
 mod instance;
-mod mouse_ui;
 mod runtime;
 #[cfg(test)]
 mod soak;
@@ -30,7 +30,7 @@ fn configure_test_encoder() {
 
 use std::{
     env,
-    net::{IpAddr, UdpSocket},
+    net::IpAddr,
     path::PathBuf,
     process::ExitCode,
     sync::{Arc, Mutex, atomic::AtomicBool},
@@ -54,6 +54,7 @@ async fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+#[allow(clippy::too_many_lines)]
 async fn run() -> Result<(), String> {
     let mut arguments = env::args().skip(1);
     let command = arguments.next().unwrap_or_else(|| "ui".to_owned());
@@ -61,11 +62,25 @@ async fn run() -> Result<(), String> {
         return worker::run().map_err(|error| error.to_string());
     }
     if command == "install-driver" {
-        return driver_setup::install();
+        let approve_publisher = match arguments.next().as_deref() {
+            None => false,
+            Some("--approve-publisher-trust") => true,
+            Some(_) => return Err("Unknown driver installation option".into()),
+        };
+        if arguments.next().is_some() {
+            return Err("Unexpected driver installation argument".into());
+        }
+        return driver_setup::install(approve_publisher);
     }
     if matches!(command.as_str(), "configure-usb" | "reset-usb") {
         let result = arguments.next().ok_or("USB setup requires a result file")?;
         return usb::elevated(command == "reset-usb", std::path::Path::new(&result));
+    }
+    if command == "configure-network" {
+        let result = arguments
+            .next()
+            .ok_or("Network setup requires a result file")?;
+        return usb::elevated_network(std::path::Path::new(&result));
     }
     if command == "extract-driver" {
         let directory = arguments
@@ -125,12 +140,14 @@ async fn run() -> Result<(), String> {
             driver_setup::ensure_available().await?;
             let state = Arc::new(ui::UiState::default());
             state.logging_preferences(data_dir.clone(), logging_error);
+            state.preferences(&host_config);
             if command == "tray" {
                 state.start_in_tray();
             }
             state.status(i18n::text("Запуск хоста…", "Starting host…"));
             let ui_state = Arc::clone(&state);
             let mut window = tokio::task::spawn_blocking(move || ui::run(ui_state));
+            tokio::spawn(state.clone().monitor());
             let presenter: Arc<dyn PairingPresenter> = state.clone();
             let server = run_host(
                 host_config,
@@ -144,6 +161,7 @@ async fn run() -> Result<(), String> {
             tokio::select! {
                 result = &mut window => result.map_err(|error| error.to_string())?.map_err(|error| error.to_string()),
                 result = server => {
+                    state.stopped();
                     if let Err(error) = &result { state.status(format!("{}: {error}", i18n::text("Ошибка запуска", "Startup failed"))); }
                     else { state.status(i18n::text("Хост остановлен. Закройте окно.", "Host stopped. Close the window.")); }
                     window.await.map_err(|error| error.to_string())?.map_err(|error| error.to_string())?;
@@ -226,9 +244,19 @@ async fn run_host(
         .map_err(|error| error.to_string())?;
     let discovery_advertisement = advertisement.clone();
     let discovery_port = config.discovery_port;
+    let discovery_ui = ui.clone();
     thread::spawn(move || {
         let shutdown = AtomicBool::new(false);
-        if let Err(error) = serve_on(&discovery_advertisement, discovery_port, &shutdown) {
+        if let Err(error) = andromon_discovery::serve_on_with_status(
+            &discovery_advertisement,
+            discovery_port,
+            &shutdown,
+            |ready| {
+                if let Some(ui) = &discovery_ui {
+                    ui.discovery_status(ready);
+                }
+            },
+        ) {
             andromon_log::event!("andromon-host discovery: {error}");
         }
     });
@@ -247,11 +275,30 @@ async fn run_host(
         config.media_port,
         config.max_sessions,
     )?);
+    runtime.reconcile_displays()?;
+    let maintenance = Arc::downgrade(&runtime);
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            let Some(runtime) = maintenance.upgrade() else {
+                break;
+            };
+            if let Ok(Err(error)) =
+                tokio::task::spawn_blocking(move || runtime.reconcile_displays()).await
+            {
+                andromon_log::event!("andromon VDD maintenance: {error}");
+            }
+        }
+    });
     let media_runtime = Arc::clone(&runtime);
     let media_tls = tls.clone();
+    let media_ui = ui.clone();
     tokio::spawn(async move {
         if let Err(error) = media_runtime.serve_media(media_listener, &media_tls).await {
             andromon_log::event!("andromon-host media listener: {error}");
+            if let Some(ui) = media_ui {
+                ui.media_stopped(&error.to_string());
+            }
         }
     });
     andromon_log::event!(
@@ -261,13 +308,9 @@ async fn run_host(
     );
     if let Some(ui) = ui {
         ui.configure(Arc::clone(&trust), Arc::clone(&runtime));
-        let driver = if vdisplay_available {
-            i18n::text("Драйвер доступен", "Driver available")
-        } else {
-            i18n::text("Драйвер не найден", "Driver not found")
-        };
+        ui.listeners_ready();
         ui.wifi_address(advertised_address);
-        ui.status(format!("{driver}."));
+        ui.status("");
     }
     let capacity = runtime.capacity();
     let mut host = HostInfo::new(config.host_id, config.host_name, vdisplay_available)
@@ -345,16 +388,15 @@ fn advertisement(
 }
 
 fn detect_advertised_address() -> Result<IpAddr, String> {
-    let socket = UdpSocket::bind("0.0.0.0:0").map_err(|error| error.to_string())?;
-    socket
-        .connect("192.0.2.1:80")
-        .map_err(|error| error.to_string())?;
-    let address = socket.local_addr().map_err(|error| error.to_string())?.ip();
-    if address.is_unspecified() {
-        Err("could not determine a LAN IP address; pass --ip explicitly".to_owned())
-    } else {
-        Ok(address)
-    }
+    let (usb, lan) = health::addresses().map_err(|error| error.to_string())?;
+    // VPN default routes must not choose the address shown to a local tablet.
+    // Keep the host running even before a LAN/USB adapter appears.
+    Ok(lan
+        .first()
+        .or_else(|| usb.first())
+        .copied()
+        .unwrap_or(std::net::Ipv4Addr::LOCALHOST)
+        .into())
 }
 
 fn usage() -> String {

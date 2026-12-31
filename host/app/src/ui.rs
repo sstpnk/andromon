@@ -29,8 +29,8 @@ use windows::{
                 LoadIconW, MSG, PostQuitMessage, RegisterClassW, SIZE_MINIMIZED, SW_HIDE,
                 SW_RESTORE, SendMessageW, SetTimer, SetWindowTextW, ShowWindow, TranslateMessage,
                 WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK,
-                WM_SETFONT, WM_SIZE, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CHILD, WS_OVERLAPPEDWINDOW,
-                WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+                WM_SETFONT, WM_SIZE, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CHILD, WS_CLIPCHILDREN,
+                WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
             },
         },
     },
@@ -38,10 +38,14 @@ use windows::{
 };
 
 mod connection;
+mod icons;
+mod information;
 mod layout;
 #[cfg(test)]
 mod logging_tests;
+mod theme;
 mod tray;
+mod updates;
 
 static TASKBAR_CREATED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 #[cfg(test)]
@@ -58,12 +62,30 @@ pub struct UiState {
     start_minimized: AtomicBool,
     wifi_address: Mutex<Option<IpAddr>>,
     usb_address: Mutex<Option<Ipv4Addr>>,
+    usb_mode: AtomicBool,
+    dark_mode: AtomicBool,
+    health: Mutex<crate::health::Snapshot>,
+    ports: Mutex<(u16, u16, u16)>,
+    control_ready: AtomicBool,
+    media_ready: AtomicBool,
+    discovery_ready: AtomicBool,
 }
 
 #[derive(Default)]
 struct DiagnosticState {
     running: bool,
     message: Option<String>,
+    mode: Option<bool>,
+}
+
+impl DiagnosticState {
+    fn visible(&self, usb: bool) -> &str {
+        if self.mode.is_none_or(|mode| mode == usb) {
+            self.message.as_deref().unwrap_or("")
+        } else {
+            ""
+        }
+    }
 }
 
 struct PairingCode {
@@ -80,6 +102,56 @@ struct DeviceManagement {
 }
 
 impl UiState {
+    pub fn preferences(&self, config: &crate::config::HostConfig) {
+        self.usb_mode.store(config.usb_mode, Ordering::Release);
+        self.dark_mode.store(config.dark_mode, Ordering::Release);
+        if let Ok(mut ports) = self.ports.lock() {
+            *ports = (
+                config.control_port,
+                config.media_port,
+                config.discovery_port,
+            );
+        }
+    }
+    fn save_preference(&self, name: &str, value: bool) -> Result<(), String> {
+        let directory = self
+            .logging_directory
+            .lock()
+            .map_err(|error| error.to_string())?;
+        if let Some(directory) = directory.as_ref() {
+            crate::config::HostConfig::save_flag(directory, name, value)
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+    pub fn listeners_ready(&self) {
+        self.control_ready.store(true, Ordering::Release);
+        self.media_ready.store(true, Ordering::Release);
+    }
+    pub fn stopped(&self) {
+        self.control_ready.store(false, Ordering::Release);
+        self.media_ready.store(false, Ordering::Release);
+        self.discovery_ready.store(false, Ordering::Release);
+    }
+    pub fn media_stopped(&self, error: &str) {
+        self.media_ready.store(false, Ordering::Release);
+        self.status(format!(
+            "{}: {error}",
+            text("Медиапорт остановлен", "Media listener stopped")
+        ));
+    }
+    pub fn discovery_status(&self, ready: bool) {
+        self.discovery_ready.store(ready, Ordering::Release);
+    }
+    pub async fn monitor(self: Arc<Self>) {
+        loop {
+            let snapshot = crate::health::snapshot().await;
+            if let Ok(mut health) = self.health.lock() {
+                *health = snapshot;
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    }
     pub fn logging_preferences(&self, directory: std::path::PathBuf, problem: Option<String>) {
         if let Ok(mut current) = self.logging_directory.lock() {
             *current = Some(directory);
@@ -90,6 +162,7 @@ impl UiState {
     }
     fn logging_problem(&self, problem: &str) {
         if let Ok(mut diagnostic) = self.diagnostic.lock() {
+            diagnostic.mode = None;
             diagnostic.message = Some(format!(
                 "{}\r\n{problem}",
                 text(
@@ -233,7 +306,6 @@ impl PairingPresenter for UiState {
 struct WindowContext {
     state: Arc<UiState>,
     status: HWND,
-    pairing: HWND,
     tray: bool,
     devices: HWND,
     device_rows: Vec<TrustedDevice>,
@@ -241,14 +313,26 @@ struct WindowContext {
     revoke: HWND,
     diagnose: HWND,
     connection: HWND,
+    setup: HWND,
+    information_label: HWND,
+    theme_toggle: HWND,
+    download: HWND,
+    version: HWND,
+    status_text: String,
+    information_text: String,
+    information_style_dark: Option<bool>,
+    palette: theme::Palette,
     diagnostic: HWND,
     diagnostic_text: String,
     device_toggle: HWND,
     devices_open: bool,
-    session_rows: usize,
     content_height: i32,
     font: windows::Win32::Graphics::Gdi::HFONT,
 }
+const DOWNLOAD_CLIENT: usize = 1009;
+const CHECK_UPDATES: usize = 1010;
+const SETUP_CONNECTION: usize = 1007;
+const TOGGLE_THEME: usize = 1008;
 const REVOKE_DEVICE: usize = 1002;
 const DIAGNOSE: usize = 1003;
 const CONNECTION: usize = 1006;
@@ -257,6 +341,16 @@ const TOGGLE_DEVICES: usize = 1005;
 thread_local! { static WINDOW: RefCell<Option<WindowContext>> = const { RefCell::new(None) }; }
 
 fn set_text(handle: HWND, text: &str) {
+    // Avoid invalidating/repainting every timer tick when nothing changed.
+    let mut existing = vec![0_u16; text.encode_utf16().count() + 2];
+    // SAFETY: the buffer is writable and the handle belongs to this GUI thread.
+    let length =
+        unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(handle, &mut existing) };
+    if usize::try_from(length)
+        .is_ok_and(|length| String::from_utf16_lossy(&existing[..length]) == text)
+    {
+        return;
+    }
     let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
     // SAFETY: the string is NUL-terminated and the control belongs to this thread.
     unsafe {
@@ -368,6 +462,7 @@ fn diagnose_host() {
                 return;
             }
             diagnostic.running = true;
+            diagnostic.mode = None;
             diagnostic.message = Some(text(
                 "Проверка выполняется…\r\nВиртуальный экран появится и исчезнет. Дождитесь результата здесь.",
                 "Test in progress…\r\nA virtual display will appear and disappear. Wait for the result here.",
@@ -399,11 +494,11 @@ fn diagnose_host() {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn refresh(context: &mut WindowContext) {
     if let Ok(diagnostic) = context.state.diagnostic.lock() {
-        let message = diagnostic.message.as_deref().unwrap_or("");
+        let message = diagnostic.visible(context.state.usb_mode.load(Ordering::Acquire));
         if context.diagnostic_text != message {
-            set_text(context.diagnostic, message);
             context.diagnostic_text = message.to_owned();
         }
         // SAFETY: this button belongs to the current GUI thread.
@@ -415,59 +510,89 @@ fn refresh(context: &mut WindowContext) {
         }
         connection::refresh(context, diagnostic.running);
     }
-    if let Ok(status) = context.state.status.lock() {
-        let session = context.state.management.lock().ok().and_then(|management| {
+    let sessions = context
+        .state
+        .management
+        .lock()
+        .ok()
+        .and_then(|management| {
             management
                 .as_ref()
-                .map(|management| management.runtime.session_status())
-        });
-        let sessions = session.unwrap_or_default();
-        let details = if sessions.is_empty() {
-            text("Нет активного сеанса", "No active session").to_owned()
-        } else {
-            sessions
-                .into_iter()
-                .map(|(id, mode, encoder)| {
-                    let name = context
-                        .device_rows
-                        .iter()
-                        .find(|row| row.client_id == id)
-                        .map_or(id.as_str(), |row| row.name.as_str());
-                    format!(
-                        "{}: {name} · {}×{} · {}",
-                        text("Сеанс", "Session"),
-                        mode.w,
-                        mode.h,
-                        if let Some(encoder) = encoder {
-                            if encoder.contains("software") {
-                                "H.264 CPU"
-                            } else {
-                                "H.264 GPU"
-                            }
+                .map(|value| value.runtime.session_status())
+        })
+        .unwrap_or_default();
+    let details = if sessions.is_empty() {
+        text(
+            "Планшет не подключён · ожидаю подключения",
+            "No tablet connected · waiting for a connection",
+        )
+        .to_owned()
+    } else {
+        sessions
+            .into_iter()
+            .map(|(id, mode, encoder)| {
+                let name = context
+                    .device_rows
+                    .iter()
+                    .find(|row| row.client_id == id)
+                    .map_or(id.as_str(), |row| row.name.as_str());
+                format!(
+                    "{name} · {}×{} · {}",
+                    mode.w,
+                    mode.h,
+                    encoder.map_or(
+                        text("Ожидание видео", "Waiting for video"),
+                        |encoder| if encoder.contains("software") {
+                            "H.264 CPU"
                         } else {
-                            text("Ожидание медиаканала", "Waiting for media")
+                            "H.264 GPU"
                         }
                     )
-                })
-                .collect::<Vec<_>>()
-                .join("\r\n")
-        };
-        context.session_rows = details.lines().count().max(1);
-        let heading = connection::heading(&context.state, &status);
-        set_text(context.status, &format!("{heading}\r\n{details}"));
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\r\n")
+    };
+    let readiness = connection::readiness(&context.state);
+    context.status_text = format!("{readiness}\r\n{details}");
+    if let Ok(event) = context.state.status.lock()
+        && !event.is_empty()
+    {
+        context.status_text.push_str("\r\n");
+        context.status_text.push_str(&event);
     }
-    if let Ok(mut pairing) = context.state.pairing.lock() {
+    let mut information_text = connection::instructions(&context.state);
+    if !context.diagnostic_text.is_empty() {
+        information_text.push_str("\r\n\r\n");
+        information_text.push_str(&context.diagnostic_text);
+    }
+    set_text(context.status, &context.status_text);
+    let pairing = context.state.pairing.lock().ok().and_then(|mut pairing| {
         if pairing
             .as_ref()
             .is_some_and(|code| Instant::now() >= code.expires)
         {
             *pairing = None;
         }
-        set_text(
-            context.pairing,
-            pairing.as_ref().map_or("", |code| code.text.as_str()),
-        );
-    }
+        pairing.as_ref().map(|code| code.text.clone())
+    });
+    information::update(context, pairing.as_deref(), &information_text);
+    set_text(
+        context.theme_toggle,
+        if context.palette.dark {
+            text("Светлая тема", "Light theme")
+        } else {
+            text("Тёмная тема", "Dark theme")
+        },
+    );
+    set_text(
+        context.setup,
+        if context.state.usb_mode.load(Ordering::Acquire) {
+            text("Настройки USB", "USB settings")
+        } else {
+            text("Настройки Wi-Fi", "Wi-Fi settings")
+        },
+    );
     update_devices(context);
     set_text(
         context.device_toggle,
@@ -492,10 +617,54 @@ fn handle_button(window: HWND, id: usize) -> bool {
     match id {
         TOGGLE_DEVICES => toggle_devices(window),
         DIAGNOSE => diagnose_host(),
+        SETUP_CONNECTION => connection::setup(),
+        TOGGLE_THEME => toggle_theme(window),
+        DOWNLOAD_CLIENT => download_client(window),
+        CHECK_UPDATES => updates::check(window),
         REVOKE_DEVICE => revoke_selected_device(),
         _ => return false,
     }
     true
+}
+
+fn download_client(window: HWND) {
+    let url = windows::core::w!("https://github.com/sstpnk/andromon/releases/latest");
+    // SAFETY: this opens a fixed HTTPS download page in the user's default browser.
+    let result = unsafe {
+        windows::Win32::UI::Shell::ShellExecuteW(
+            Some(window),
+            w!("open"),
+            url,
+            None,
+            None,
+            windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+        )
+    };
+    if result.0 as isize <= 32 {
+        WINDOW.with(|slot| {
+            if let Some(context) = slot.borrow().as_ref() {
+                context.state.status(text(
+                    "Откройте github.com/sstpnk/andromon/releases/latest для загрузки APK.",
+                    "Open github.com/sstpnk/andromon/releases/latest to download the APK.",
+                ));
+            }
+        });
+    }
+}
+
+fn toggle_theme(window: HWND) {
+    WINDOW.with(|slot| {
+        if let Some(context) = slot.borrow_mut().as_mut() {
+            let dark = !context.palette.dark;
+            if let Err(error) = context.state.save_preference("dark_mode", dark) {
+                context.state.logging_problem(&error);
+                return;
+            }
+            context.state.dark_mode.store(dark, Ordering::Release);
+            context.palette = theme::Palette::new(dark);
+            theme::apply(window, context);
+        }
+    });
 }
 
 fn toggle_logging() {
@@ -513,6 +682,7 @@ fn toggle_logging() {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 unsafe extern "system" fn window_proc(
     hwnd: HWND,
     message: u32,
@@ -520,6 +690,17 @@ unsafe extern "system" fn window_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match message {
+        windows::Win32::UI::WindowsAndMessaging::WM_CTLCOLORSTATIC
+        | windows::Win32::UI::WindowsAndMessaging::WM_CTLCOLOREDIT
+        | windows::Win32::UI::WindowsAndMessaging::WM_CTLCOLORLISTBOX
+        | windows::Win32::UI::WindowsAndMessaging::WM_CTLCOLORBTN => {
+            theme::control_color(message, wparam, lparam)
+        }
+        windows::Win32::UI::WindowsAndMessaging::WM_ERASEBKGND => theme::erase(hwnd, wparam),
+        windows::Win32::UI::WindowsAndMessaging::WM_DRAWITEM => theme::draw_button(lparam),
+        windows::Win32::UI::WindowsAndMessaging::WM_MEASUREITEM => {
+            theme::measure_combo(hwnd, lparam)
+        }
         WM_COMMAND
             if wparam.0 & 0xffff == CONNECTION && wparam.0 >> 16 == CBN_SELCHANGE as usize =>
         {
@@ -558,6 +739,10 @@ unsafe extern "system" fn window_proc(
         }
         value if value == WM_APP + 4 => {
             toggle_logging();
+            LRESULT(0)
+        }
+        value if value == WM_APP + 5 => {
+            updates::show(hwnd);
             LRESULT(0)
         }
         #[cfg(test)]
@@ -716,6 +901,11 @@ fn child(
 ) -> io::Result<HWND> {
     let title: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
     // SAFETY: class/title are terminated and the parent belongs to this GUI thread.
+    let style = if class == w!("BUTTON") {
+        style | WINDOW_STYLE(windows::Win32::UI::WindowsAndMessaging::BS_OWNERDRAW as u32)
+    } else {
+        style
+    };
     let handle = unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
@@ -777,7 +967,7 @@ fn register_window_class() -> io::Result<HINSTANCE> {
         lpszClassName: w!("AndromonHostWindow"),
         lpfnWndProc: Some(window_proc),
         hIcon: app_icon()?,
-        hbrBackground: windows::Win32::Graphics::Gdi::HBRUSH(6_usize as *mut _),
+        hbrBackground: windows::Win32::Graphics::Gdi::HBRUSH::default(),
         ..Default::default()
     };
     // SAFETY: the class describes a valid callback and static class name.
@@ -812,6 +1002,7 @@ pub fn run(state: Arc<UiState>) -> io::Result<()> {
             (WS_OVERLAPPEDWINDOW
                 & !windows::Win32::UI::WindowsAndMessaging::WS_MAXIMIZEBOX
                 & !windows::Win32::UI::WindowsAndMessaging::WS_THICKFRAME)
+                | WS_CLIPCHILDREN
                 | visibility,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -828,6 +1019,7 @@ pub fn run(state: Arc<UiState>) -> io::Result<()> {
         .window_handle
         .store(window.0 as isize, Ordering::Release);
     let context = create_context(window, state)?;
+    theme::apply(window, &context);
     WINDOW.with(|slot| *slot.borrow_mut() = Some(context));
     WINDOW.with(|context| {
         if let Some(context) = context.borrow_mut().as_mut() {
@@ -844,8 +1036,8 @@ pub fn run(state: Arc<UiState>) -> io::Result<()> {
     result
 }
 
+#[allow(clippy::too_many_lines)]
 fn create_context(window: HWND, state: Arc<UiState>) -> io::Result<WindowContext> {
-    use windows::Win32::UI::WindowsAndMessaging::{ES_MULTILINE, ES_READONLY};
     let status = child(
         window,
         w!("STATIC"),
@@ -854,29 +1046,22 @@ fn create_context(window: HWND, state: Arc<UiState>) -> io::Result<WindowContext
         [20, 20, 540, 40],
         0,
     )?;
-    let pairing = child(
+    let information_label = child(
         window,
         w!("STATIC"),
-        text("Ожидание подключения устройства", "Waiting for a device"),
+        text("Подключение и проверка", "Connection and diagnostics"),
         WINDOW_STYLE(0),
-        [20, 65, 540, 65],
+        [20, 140, 480, 20],
         0,
     )?;
+    let diagnostic = information::create(window)?;
     let label = child(
         window,
         w!("STATIC"),
         text("Доверенные устройства", "Trusted devices"),
         WINDOW_STYLE(0),
-        [20, 140, 540, 25],
+        [20, 140, 480, 22],
         0,
-    )?;
-    let diagnostic = child(
-        window,
-        w!("EDIT"),
-        "",
-        WS_BORDER | WS_VSCROLL | WS_TABSTOP | WINDOW_STYLE((ES_MULTILINE | ES_READONLY) as u32),
-        [20, 155, 540, 105],
-        DIAGNOSTIC_RESULT,
     )?;
     let devices = child(
         window,
@@ -898,7 +1083,7 @@ fn create_context(window: HWND, state: Arc<UiState>) -> io::Result<WindowContext
     let diagnose = child(
         window,
         w!("BUTTON"),
-        text("Проверить хост", "Test host"),
+        text("Тест экрана и кодирования", "Test display and encoder"),
         WS_TABSTOP,
         [390, 315, 170, 32],
         DIAGNOSE,
@@ -912,6 +1097,40 @@ fn create_context(window: HWND, state: Arc<UiState>) -> io::Result<WindowContext
         TOGGLE_DEVICES,
     )?;
     let connection = connection::create(window)?;
+    let setup = child(
+        window,
+        w!("BUTTON"),
+        "",
+        WS_TABSTOP,
+        [152, 100, 160, 30],
+        SETUP_CONNECTION,
+    )?;
+    let theme_toggle = child(
+        window,
+        w!("BUTTON"),
+        "",
+        WS_TABSTOP,
+        [324, 100, 176, 30],
+        TOGGLE_THEME,
+    )?;
+    let download = child(
+        window,
+        w!("BUTTON"),
+        text("Скачать Android-клиент", "Download Android client"),
+        WS_TABSTOP,
+        [284, 20, 216, 28],
+        DOWNLOAD_CLIENT,
+    )?;
+    let version = child(
+        window,
+        w!("BUTTON"),
+        &updates::label(),
+        WS_TABSTOP,
+        [364, 54, 120, 30],
+        CHECK_UPDATES,
+    )?;
+    icons::tooltips(window, download, theme_toggle, diagnose, setup, version)?;
+    let palette = theme::Palette::new(state.dark_mode.load(Ordering::Acquire));
     if !tray
         && state.start_minimized.load(Ordering::Acquire)
         && std::env::var_os("ANDROMON_TEST_HIDDEN").is_none()
@@ -924,7 +1143,6 @@ fn create_context(window: HWND, state: Arc<UiState>) -> io::Result<WindowContext
     Ok(WindowContext {
         state,
         status,
-        pairing,
         tray,
         devices,
         device_rows: Vec::new(),
@@ -932,11 +1150,19 @@ fn create_context(window: HWND, state: Arc<UiState>) -> io::Result<WindowContext
         revoke,
         diagnose,
         connection,
+        setup,
+        information_label,
+        theme_toggle,
+        download,
+        version,
+        palette,
+        status_text: String::new(),
+        information_text: String::new(),
+        information_style_dark: None,
         diagnostic,
         diagnostic_text: String::new(),
         device_toggle,
         devices_open: false,
-        session_rows: 1,
         content_height: 0,
         font: windows::Win32::Graphics::Gdi::HFONT::default(),
     })
@@ -955,6 +1181,21 @@ fn app_icon() -> io::Result<windows::Win32::UI::WindowsAndMessaging::HICON> {
 mod tests {
     use super::*;
     use windows::Win32::UI::WindowsAndMessaging::{GetDlgItem, PostMessageW, WM_CLOSE};
+
+    #[test]
+    fn changing_network_mode_hides_only_the_previous_network_result() {
+        let mut diagnostic = DiagnosticState {
+            message: Some("USB setup failed".into()),
+            mode: Some(true),
+            ..DiagnosticState::default()
+        };
+        assert_eq!(diagnostic.visible(true), "USB setup failed");
+        assert_eq!(diagnostic.visible(false), "");
+        diagnostic.message = Some("H.264 self-test passed".into());
+        diagnostic.mode = None;
+        assert_eq!(diagnostic.visible(false), "H.264 self-test passed");
+        assert_eq!(diagnostic.visible(true), "H.264 self-test passed");
+    }
 
     #[test]
     #[ignore = "temporarily activates VDD through the real Test host button"]
@@ -1018,6 +1259,10 @@ mod tests {
             assert!(
                 visible.contains("H.264"),
                 "persistent result missing: {visible}"
+            );
+            assert!(
+                visible.contains(&connection::instructions(&state)),
+                "connection preparation and diagnostic result must share one control: {visible}"
             );
         }
         // SAFETY: the window remains owned by this test until WM_CLOSE.
@@ -1194,7 +1439,7 @@ mod tests {
             let dpi =
                 i32::try_from(windows::Win32::UI::HiDpi::GetDpiForWindow(window).max(96)).unwrap();
             assert!(
-                rect.bottom < 200 * dpi / 96,
+                rect.bottom < 440 * dpi / 96,
                 "idle window has unused vertical space"
             );
             let devices = GetDlgItem(Some(window), 1001).unwrap();
@@ -1223,9 +1468,36 @@ mod tests {
         worker.join().unwrap().unwrap();
     }
 
+    fn check_sidebar_geometry(window: HWND, reference: windows::Win32::Foundation::RECT) {
+        use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+        let rect = |id| {
+            let mut value = windows::Win32::Foundation::RECT::default();
+            // SAFETY: this test owns all child windows and the output rectangle.
+            unsafe {
+                GetWindowRect(
+                    GetDlgItem(Some(window), i32::try_from(id).unwrap()).unwrap(),
+                    &raw mut value,
+                )
+                .unwrap();
+            }
+            value
+        };
+        for id in [DIAGNOSE, SETUP_CONNECTION, TOGGLE_DEVICES, CHECK_UPDATES] {
+            let value = rect(id);
+            assert_eq!(value.left, reference.left);
+            assert_eq!(value.right, reference.right);
+        }
+        let first = rect(DOWNLOAD_CLIENT);
+        let second = rect(TOGGLE_THEME);
+        assert_eq!(first.left, reference.left);
+        assert_eq!(second.right, reference.right);
+        assert_eq!(first.right - first.left, second.right - second.left);
+        assert!(second.left > first.right);
+    }
+
     fn check_connection_selector(window: HWND, state: &UiState) {
         use windows::Win32::UI::WindowsAndMessaging::{
-            CB_GETCOUNT, CB_GETCURSEL, CB_SETCURSEL, WM_TIMER,
+            CB_GETCOUNT, CB_GETCURSEL, CB_SETCURSEL, CB_SHOWDROPDOWN, WM_TIMER,
         };
         // SAFETY: this test owns the window and sends messages to its GUI thread.
         unsafe {
@@ -1233,7 +1505,16 @@ mod tests {
             let mut combo_rect = windows::Win32::Foundation::RECT::default();
             windows::Win32::UI::WindowsAndMessaging::GetWindowRect(selector, &raw mut combo_rect)
                 .unwrap();
-            for id in [TOGGLE_DEVICES, DIAGNOSE] {
+            check_sidebar_geometry(window, combo_rect);
+            for id in [
+                TOGGLE_DEVICES,
+                REVOKE_DEVICE,
+                DIAGNOSE,
+                SETUP_CONNECTION,
+                CHECK_UPDATES,
+                DOWNLOAD_CLIENT,
+                TOGGLE_THEME,
+            ] {
                 let button = GetDlgItem(Some(window), i32::try_from(id).unwrap()).unwrap();
                 let mut rect = windows::Win32::Foundation::RECT::default();
                 windows::Win32::UI::WindowsAndMessaging::GetWindowRect(button, &raw mut rect)
@@ -1241,11 +1522,25 @@ mod tests {
                 assert_eq!(rect.bottom - rect.top, combo_rect.bottom - combo_rect.top);
             }
             assert_eq!(SendMessageW(selector, CB_GETCOUNT, None, None).0, 2);
-            state.wifi_address("192.168.1.17".parse().unwrap());
+            state.health.lock().unwrap().lan = vec!["192.168.1.17".parse().unwrap()];
             SendMessageW(window, WM_TIMER, None, None);
             assert_eq!(SendMessageW(selector, CB_GETCURSEL, None, None).0, 0);
             assert!(connection::heading(state, "ready").starts_with("Wi-Fi: 192.168.1.17."));
-            *state.usb_address.lock().unwrap() = Some("192.168.42.2".parse().unwrap());
+            // The refresh timer must leave the open list alone until selection commits.
+            SendMessageW(selector, CB_SHOWDROPDOWN, Some(WPARAM(1)), None);
+            SendMessageW(selector, CB_SETCURSEL, Some(WPARAM(1)), None);
+            SendMessageW(window, WM_TIMER, None, None);
+            assert_eq!(SendMessageW(selector, CB_GETCURSEL, None, None).0, 1);
+            SendMessageW(selector, CB_SHOWDROPDOWN, Some(WPARAM(0)), None);
+            SendMessageW(
+                window,
+                WM_COMMAND,
+                Some(WPARAM(CONNECTION | ((CBN_SELCHANGE as usize) << 16))),
+                Some(LPARAM(selector.0 as isize)),
+            );
+            assert!(state.usb_mode.load(Ordering::Acquire));
+            // Live adapter information, not usb-network.json, supplies the address.
+            state.health.lock().unwrap().usb = vec!["192.168.42.2".parse().unwrap()];
             state.diagnostic.lock().unwrap().running = true;
             SendMessageW(window, WM_TIMER, None, None);
             assert_eq!(SendMessageW(selector, CB_GETCURSEL, None, None).0, 1);
@@ -1260,14 +1555,14 @@ mod tests {
                 Some(LPARAM(selector.0 as isize)),
             );
             assert_eq!(SendMessageW(selector, CB_GETCURSEL, None, None).0, 1);
-            assert!(state.usb_address.lock().unwrap().is_some());
+            assert!(state.usb_mode.load(Ordering::Acquire));
             let heading = connection::heading(state, "ready");
             assert!(heading.starts_with("USB: 192.168.42.2."));
             assert!(!heading.contains("192.168.1.17"));
             assert!(
                 !windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(selector).as_bool()
             );
-            *state.usb_address.lock().unwrap() = None;
+            state.usb_mode.store(false, Ordering::Release);
             state.diagnostic.lock().unwrap().running = false;
             SendMessageW(window, WM_TIMER, None, None);
             assert_eq!(SendMessageW(selector, CB_GETCURSEL, None, None).0, 0);

@@ -18,7 +18,7 @@ try {
     $driverBefore = @(Get-PnpDevice -Class Display -PresentOnly | ForEach-Object { $_.InstanceId } | Sort-Object)
     $existingVdd = Get-PnpDevice -Class Display -PresentOnly | Where-Object {
         $hardware = Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName 'DEVPKEY_Device_HardwareIds' -ErrorAction SilentlyContinue
-        $_.Status -eq 'OK' -and $hardware.Data -contains 'Root\MttVDD'
+        $_.Status -eq 'OK' -and $hardware.Data -contains 'Root\SudoMaker\SudoVDA'
     }
     if (-not $existingVdd) { throw 'This test requires an existing healthy VDD so it can leave the driver installation unchanged.' }
     $setup = (Resolve-Path -LiteralPath $SetupPath).Path

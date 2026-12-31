@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory)][string]$HostTests,
     [Parameter(Mandatory)][string]$DisplayTests,
     [string]$EncoderTests,
+    [switch]$OnDemand,
     [ValidateRange(0,3600)][int]$StreamSeconds = 0,
     [ValidateSet('auto','hardware','software')][string]$Encoder = 'auto'
 )
@@ -90,6 +91,12 @@ $before = $null
 try {
     $before = @(Get-ActivePaths)
     if ($before.Count -eq 0) { throw 'No active display paths were reported.' }
+    if ($OnDemand) {
+        $hotplug=Invoke-NativeTest (Join-Path $probeDirectory 'andromon-display-test.exe') 'native_zero_one_two_one_zero_preserves_other_targets' 45000
+        if ($hotplug -notmatch 'HOTPLUG_0_1_2_1_0_AND_OTHER_TARGET_PRESERVED=passed') { throw 'On-demand test did not report success.' }
+        Write-Output $hotplug
+        Write-Output (Invoke-NativeTest (Join-Path $probeDirectory 'andromon-host-test.exe') 'reconcile_preserves_leased_displays' 45000)
+    }
     $stream = Invoke-NativeTest (Join-Path $probeDirectory 'andromon-host-test.exe') 'streams_and_decodes_a_real_vdd_frame' ([Math]::Max(40000, ($StreamSeconds + 30) * 1000))
     Write-Output $stream
     $protocol = Invoke-NativeTest (Join-Path $probeDirectory 'andromon-host-test.exe') 'full_host_protocol_and_mode_changes' 210000
@@ -108,13 +115,6 @@ try {
     Write-Output $tray
     $management = Invoke-NativeTest (Join-Path $probeDirectory 'andromon-host-test.exe') 'revokes_the_device_selected_in_the_window'
     Write-Output $management
-    $previousMouseTest = $env:ANDROMON_TEST_MOUSE
-    try {
-        $env:ANDROMON_TEST_MOUSE = '1'
-        $mouse = Invoke-NativeTest (Join-Path $probeDirectory 'andromon-host-test.exe') 'pc_mouse_controls_only_vdd_overlay'
-        Write-Output $mouse
-    } finally { $env:ANDROMON_TEST_MOUSE = $previousMouseTest }
-
     $ownerOutput = Join-Path $probeDirectory 'crash-owner.txt'
     $ownerErrors = Join-Path $probeDirectory 'crash-owner-err.txt'
     if ([AndromonNativeTestErrors]::GetAsyncKeyState(0x87) -lt 0) { throw 'F24 is already pressed; refusing to run the key-release test.' }
@@ -152,7 +152,12 @@ try {
             $workerProcess.WaitForExit()
         }
     }
-    $after = @(Get-ActivePaths)
+    $deadline=[DateTime]::UtcNow.AddSeconds(10)
+    do {
+        $after = @(Get-ActivePaths)
+        if (-not (Compare-Object $before $after)) { break }
+        Start-Sleep -Milliseconds 250
+    } while ([DateTime]::UtcNow -lt $deadline)
     if (Compare-Object $before $after) { throw 'The original display topology was not restored.' }
     Write-Output 'DISPLAY_TOPOLOGY_RESTORED=true'
     Write-Output "LOG_DIRECTORY=$probeDirectory"

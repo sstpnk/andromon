@@ -185,6 +185,23 @@ pub fn serve_on(
     serve_socket(advertisement, &socket, shutdown)
 }
 
+/// Runs discovery and reports the actual bound socket lifetime.
+///
+/// # Errors
+/// Returns the same socket errors as [`serve_on`].
+pub fn serve_on_with_status(
+    advertisement: &Advertisement,
+    discovery_port: u16,
+    shutdown: &AtomicBool,
+    status: impl Fn(bool),
+) -> io::Result<()> {
+    let socket = UdpSocket::bind(("0.0.0.0", discovery_port))?;
+    status(true);
+    let result = serve_socket(advertisement, &socket, shutdown);
+    status(false);
+    result
+}
+
 fn serve_socket(
     advertisement: &Advertisement,
     socket: &UdpSocket,

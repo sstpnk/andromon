@@ -29,7 +29,8 @@ async fn real_tablet_and_native_companion() {
         andromon_display::display_paths()
             .unwrap()
             .iter()
-            .all(|p| !p.active || !p.target_device_path.contains("MTT1337"))
+            .all(|p| !p.active
+                || !andromon_display::is_managed_monitor(&p.target_device_path, &p.target_name))
     );
     let config = crate::config::HostConfig::load_or_create(&data).unwrap();
     let identity = HostIdentity::load_or_create(&data).unwrap();
@@ -79,7 +80,9 @@ async fn real_tablet_and_native_companion() {
     let target = andromon_display::display_paths()
         .unwrap()
         .into_iter()
-        .find(|p| p.active && p.target_device_path.contains("MTT1337"))
+        .find(|p| {
+            p.active && andromon_display::is_managed_monitor(&p.target_device_path, &p.target_name)
+        })
         .unwrap()
         .target_device_path;
     let mut companion = multiple::Client::connect(
@@ -96,7 +99,9 @@ async fn real_tablet_and_native_companion() {
         .unwrap()
         .into_iter()
         .find(|p| {
-            p.active && p.target_device_path.contains("MTT1337") && p.target_device_path != target
+            p.active
+                && andromon_display::is_managed_monitor(&p.target_device_path, &p.target_name)
+                && p.target_device_path != target
         })
         .unwrap()
         .target_device_path;

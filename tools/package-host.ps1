@@ -2,13 +2,14 @@
 param(
     [string]$NsisArchive,
     [string]$DriverDirectory,
-    [string]$HostExecutable
+    [string]$HostExecutable,
+    [string]$OutputDirectory
 )
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 if (-not $NsisArchive) { $NsisArchive = Join-Path $projectRoot 'host\vendor\nsis-3.13.zip' }
-if (-not $DriverDirectory) { $DriverDirectory = Join-Path $projectRoot 'host\vendor\vdd-26.12.3-x64' }
+if (-not $DriverDirectory) { $DriverDirectory = Join-Path $projectRoot 'host\vendor\sudovda-1.10.9.289' }
 if (-not $HostExecutable) { $HostExecutable = Join-Path $projectRoot 'host\target\release\andromon-host.exe' }
 $HostExecutable = (Resolve-Path -LiteralPath $HostExecutable).Path
 $DriverDirectory = (Resolve-Path -LiteralPath $DriverDirectory).Path
@@ -20,15 +21,15 @@ if ((Get-FileHash -LiteralPath $NsisArchive -Algorithm SHA256).Hash -ne 'BA63DFF
     throw 'NSIS 3.13 archive does not match the SHA-256 published by its official SourceForge project.'
 }
 $driverHashes = @{
-    'MttVDD.cat' = 'EE3501E3120210E16CF198B57CAC55B23F4AD41A58F597199D99C47D6A5F5AC8'
-    'MttVDD.dll' = 'B0E39E6EA01171F1DCA7B047D09100400F40883CE6A4FE1B37EB80AC095D7828'
-    'MttVDD.inf' = '2CB2BBF71A3174BC37E5E12BE245EB8B767B6B3AAC0AB2B36DA55CCC61F943B9'
-    'vdd_settings.xml' = 'F2D9D56CB62AB7F406B47B0C351AEBE8B22486E7567953D591F69D439E03A535'
+    'sudovda.cat' = '2f9189de5604bec9d86f51640cc540639e394d9ad0f8e689129375e95f2d22f8'
+    'SudoVDA.dll' = '47ee263cb5de9382c6630a2d7f3dafec4a49419f953beec869ca5dd0c460ff63'
+    'SudoVDA.inf' = 'ad69ac682756f0cf339b081fac7e6e8159fdf2ca01ca69df8945c7246c286925'
+    'sudovda.cer' = '6accdcd519f6179d967db4eaa20ecf25a732ba30e87f4cffebc768b2c13c9007'
 }
 foreach ($file in $driverHashes.Keys) {
     if ((Get-FileHash -LiteralPath (Join-Path $DriverDirectory $file) -Algorithm SHA256).Hash -ne $driverHashes[$file]) { throw "Signed VDD payload mismatch: $file" }
 }
-foreach ($file in @('MttVDD.cat', 'MttVDD.dll')) {
+foreach ($file in @('sudovda.cat', 'SudoVDA.dll')) {
     if ((Get-AuthenticodeSignature -LiteralPath (Join-Path $DriverDirectory $file)).Status -ne 'Valid') { throw "VDD signature could not be verified: $file" }
 }
 
@@ -39,8 +40,9 @@ New-Item -ItemType Directory -Path $driverStage -Force | Out-Null
 Copy-Item -LiteralPath $HostExecutable -Destination (Join-Path $stage 'andromon-host.exe')
 Copy-Item -LiteralPath (Join-Path $projectRoot 'LICENSE') -Destination (Join-Path $stage 'LICENSE.txt')
 Copy-Item -LiteralPath (Join-Path $projectRoot 'driver\LICENSE.upstream') -Destination (Join-Path $stage 'LICENSE-vdd.txt')
+Copy-Item -LiteralPath (Join-Path $projectRoot 'driver\LICENSE.sudovda') -Destination (Join-Path $stage 'LICENSE-sudovda.txt')
 foreach ($file in $driverHashes.Keys) { Copy-Item -LiteralPath (Join-Path $DriverDirectory $file) -Destination (Join-Path $driverStage $file) }
-foreach ($file in @('install-vdd.ps1','configure-firewall.ps1','configure-tablet-modes.ps1','display-layout.ps1','configure-usb.ps1')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination (Join-Path $stage $file) }
+foreach ($file in @('install-hotplug-vdd.ps1','switch-hotplug-vdd.ps1','configure-firewall.ps1','display-layout.ps1','configure-usb.ps1')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination (Join-Path $stage $file) }
 
 $notices = [System.Text.StringBuilder]::new()
 [void]$notices.AppendLine('Andromon Host third-party notices')
@@ -75,11 +77,14 @@ foreach ($package in ($metadata.packages | Where-Object { $reachable.Contains($_
         [void]$notices.AppendLine((Get-Content -LiteralPath $license.FullName -Raw))
     }
 }
+[void]$notices.AppendLine((Get-Content -LiteralPath (Join-Path $projectRoot 'driver\LICENSE.sudovda') -Raw))
+[void]$notices.AppendLine("`nTabler Icons - MIT")
+[void]$notices.AppendLine((Get-Content -LiteralPath (Join-Path $projectRoot 'assets\icons\tabler\LICENSE') -Raw))
 $notices.ToString() | Set-Content -LiteralPath (Join-Path $stage 'THIRD_PARTY_NOTICES.txt') -Encoding utf8
 
 Expand-Archive -LiteralPath $NsisArchive -DestinationPath (Join-Path $work 'nsis')
 $compiler = Join-Path $work 'nsis\nsis-3.13\makensis.exe'
-$outputDirectory = Join-Path $projectRoot 'dist'
+$outputDirectory = if ($OutputDirectory) { $OutputDirectory } else { Join-Path $projectRoot 'dist' }
 New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
 $setup = Join-Path $outputDirectory "Andromon-Host-$version-Setup.exe"
 $portableTest = Join-Path $work 'Andromon-Portable-Test.exe'
@@ -98,7 +103,12 @@ foreach ($relative in (Get-ChildItem -LiteralPath $stage -Recurse -File -Name)) 
     if ((Get-FileHash -LiteralPath (Join-Path $stage $relative) -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath (Join-Path $extracted $relative) -Algorithm SHA256).Hash) { throw "Installer payload mismatch: $relative" }
 }
 $zip = Join-Path $outputDirectory "Andromon-Host-$version-Portable.zip"
-Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -Force
+$portableStage = Join-Path $work 'portable'
+New-Item -ItemType Directory -Path $portableStage -Force | Out-Null
+foreach ($name in @('andromon-host.exe','LICENSE.txt','LICENSE-vdd.txt','LICENSE-sudovda.txt','THIRD_PARTY_NOTICES.txt')) {
+    Copy-Item -LiteralPath (Join-Path $stage $name) -Destination (Join-Path $portableStage $name)
+}
+Compress-Archive -Path (Join-Path $portableStage '*') -DestinationPath $zip -Force
 Copy-Item -LiteralPath $HostExecutable -Destination (Join-Path $outputDirectory 'andromon-host.exe') -Force
 Get-FileHash -LiteralPath $setup,$zip,(Join-Path $outputDirectory 'andromon-host.exe') -Algorithm SHA256 | ForEach-Object {
     "$($_.Hash.ToLowerInvariant())  $([System.IO.Path]::GetFileName($_.Path))"

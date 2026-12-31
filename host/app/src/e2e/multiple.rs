@@ -78,7 +78,7 @@ impl Client {
     }
     pub(super) async fn ping(&mut self) {
         self.control.send(json!({"t":"ping","ts":0})).await;
-        assert_eq!(self.control.json().await["t"], "pong");
+        assert_eq!(self.response().await["t"], "pong");
     }
     pub(super) async fn input(&mut self, events: Value) {
         self.control.send(json!({"t":"input","ev":events})).await;
@@ -88,29 +88,52 @@ impl Client {
         self.control
             .send(json!({"t":"mode_request","w":w,"h":h,"refresh":60}))
             .await;
-        assert_eq!(self.control.json().await["t"], "mode_changed");
+        let response = self.response().await;
+        assert_eq!(response["t"], "mode_changed", "mode response: {response}");
     }
     pub(super) async fn sample(&mut self) -> u8 {
+        Self::read_sample(
+            &mut self.media,
+            &mut self.decoder,
+            &mut self.metadata,
+            &mut self.frames,
+        )
+        .await
+    }
+    async fn response(&mut self) -> Value {
         loop {
-            let frame = self.media.frame().await;
+            tokio::select! {
+                response = self.control.json() => return response,
+                _ = Self::read_sample(&mut self.media, &mut self.decoder, &mut self.metadata, &mut self.frames) => {}
+            }
+        }
+    }
+    async fn read_sample(
+        media: &mut Peer,
+        decoder: &mut openh264::decoder::Decoder,
+        metadata: &mut Value,
+        frames: &mut u32,
+    ) -> u8 {
+        loop {
+            let frame = media.frame().await;
             match frame.message_type {
                 TYPE_VIDEO_META => {
-                    self.metadata = serde_json::from_slice(&frame.payload).unwrap();
-                    self.decoder = openh264::decoder::Decoder::new().unwrap();
+                    *metadata = serde_json::from_slice(&frame.payload).unwrap();
+                    *decoder = openh264::decoder::Decoder::new().unwrap();
                 }
                 TYPE_VIDEO_FRAME => {
                     let (_, bytes) = crate::soak::annex_b(&frame.payload);
-                    if let Some(picture) = self.decoder.decode(&bytes).unwrap() {
+                    if let Some(picture) = decoder.decode(&bytes).unwrap() {
                         assert_eq!(
                             picture.dimensions(),
                             (
-                                usize::try_from(self.metadata["w"].as_u64().unwrap()).unwrap(),
-                                usize::try_from(self.metadata["h"].as_u64().unwrap()).unwrap()
+                                usize::try_from(metadata["w"].as_u64().unwrap()).unwrap(),
+                                usize::try_from(metadata["h"].as_u64().unwrap()).unwrap()
                             )
                         );
                         let (width, height) = picture.dimensions();
                         let stride = picture.strides().0;
-                        self.frames += 1;
+                        *frames += 1;
                         return picture.y()[height / 20 * stride + width / 2];
                     }
                 }
@@ -123,15 +146,27 @@ impl Client {
     }
 }
 
+async fn keep_video<F: std::future::Future>(
+    a: &mut Client,
+    b: &mut Client,
+    operation: F,
+) -> F::Output {
+    tokio::pin!(operation);
+    loop {
+        tokio::select! {
+            result = &mut operation => return result,
+            _ = a.sample() => {},
+            _ = b.sample() => {},
+        }
+    }
+}
+
 fn active_targets() -> Vec<String> {
     andromon_display::display_paths()
         .unwrap()
         .into_iter()
         .filter(|p| {
-            p.active
-                && p.target_device_path
-                    .to_ascii_uppercase()
-                    .contains("DISPLAY#MTT1337#")
+            p.active && andromon_display::is_managed_monitor(&p.target_device_path, &p.target_name)
         })
         .map(|p| p.target_device_path)
         .collect()
@@ -146,9 +181,11 @@ async fn images(a: &mut Client, b: &mut Client, seconds: u64) {
     let start = Instant::now();
     let mut valid_a = false;
     let mut valid_b = false;
+    let mut last = (0, 0);
     let mut ping = Instant::now();
     while start.elapsed() < Duration::from_secs(seconds) {
         let (dark, bright) = tokio::join!(a.sample(), b.sample());
+        last = (dark, bright);
         valid_a |= dark < 80;
         valid_b |= bright > 160;
         if ping.elapsed() >= Duration::from_secs(1) {
@@ -159,7 +196,9 @@ async fn images(a: &mut Client, b: &mut Client, seconds: u64) {
     }
     assert!(
         valid_a && valid_b,
-        "two TLS media streams must show their own distinct test picture"
+        "distinct pictures: a={valid_a} b={valid_b} last_luma={last:?} a_mode={} b_mode={}",
+        a.metadata,
+        b.metadata
     );
 }
 
@@ -176,7 +215,7 @@ pub(super) async fn verify(
     assert_eq!(
         runtime.capacity(),
         4,
-        "prepare the four-target VDD pool before the multi-client test"
+        "multi-client test requires capacity for four independent displays"
     );
     assert!(unsafe { GetAsyncKeyState(0x87) } >= 0, "F24 already held");
     let mut cursor = POINT::default();
@@ -193,7 +232,7 @@ pub(super) async fn verify(
         None,
     )
     .await;
-    let target_a = active_targets().pop().unwrap();
+    let mut target_a = active_targets().pop().unwrap();
     a.mode(1280, 800).await;
     let mut b = Client::connect(
         connector,
@@ -204,11 +243,11 @@ pub(super) async fn verify(
         None,
     )
     .await;
+    b.mode(1024, 768).await;
     let target_b = active_targets()
         .into_iter()
         .find(|t| t != &target_a)
         .unwrap();
-    b.mode(1024, 768).await;
     let source_a = source(&target_a);
     let source_b = source(&target_b);
     assert_ne!(source_a, source_b);
@@ -229,10 +268,26 @@ pub(super) async fn verify(
     );
 
     // Fill the remaining pool without changing the display count or restarting its adapter.
-    let c = runtime.start("3333333333333333").unwrap();
+    let extra_runtime = Arc::clone(runtime);
+    let c = keep_video(
+        &mut a,
+        &mut b,
+        tokio::task::spawn_blocking(move || extra_runtime.start("3333333333333333")),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     a.ping().await;
     b.ping().await;
-    let d = runtime.start("4444444444444444").unwrap();
+    let extra_runtime = Arc::clone(runtime);
+    let d = keep_video(
+        &mut a,
+        &mut b,
+        tokio::task::spawn_blocking(move || extra_runtime.start("4444444444444444")),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     a.ping().await;
     b.ping().await;
     assert!(matches!(
@@ -241,22 +296,77 @@ pub(super) async fn verify(
     ));
     assert!(matches!(runtime.start(A), Err(SessionStartError::Busy)));
     assert_eq!(active_targets().len(), 4);
-    drop(c);
-    drop(d);
+    keep_video(
+        &mut a,
+        &mut b,
+        tokio::task::spawn_blocking(move || {
+            drop(c);
+            drop(d);
+        }),
+    )
+    .await
+    .unwrap();
     images(&mut a, &mut b, 1).await;
     println!("MULTI_FOUR_TARGET_LIMIT=passed");
+    assert_eq!(
+        (b.metadata["w"].as_u64(), b.metadata["h"].as_u64()),
+        (Some(1024), Some(768))
+    );
 
     a.control.send(json!({"t":"quality","max_bitrate_kbps":1500,"max_fps":15,"codec":"h264","automatic":false})).await;
-    assert_eq!(a.control.json().await["t"], "video_params");
+    let response = a.response().await;
+    assert_eq!(
+        response["t"], "video_params",
+        "quality response: {response}"
+    );
     images(&mut a, &mut b, 1).await;
     assert_eq!(a.metadata["bitrate_kbps"], 1500);
     assert_eq!(b.metadata["bitrate_kbps"], 12000);
     a.mode(800, 600).await;
+    target_a = active_targets()
+        .into_iter()
+        .find(|t| t != &target_b)
+        .unwrap();
     pattern_a.move_to_source(&source(&target_a)).unwrap();
     images(&mut a, &mut b, 1).await;
     assert_eq!(a.metadata["w"], 800);
     assert_eq!(b.metadata["w"], 1024);
     println!("MULTI_MODE_QUALITY_ISOLATION=passed");
+
+    // This mode is absent from the upstream default list: only A is recreated.
+    let b_bounds = andromon_display::enumerate_monitors()
+        .unwrap()
+        .into_iter()
+        .find(|m| m.device_name == source_b)
+        .unwrap();
+    a.mode(1024, 600).await;
+    target_a = active_targets()
+        .into_iter()
+        .find(|t| t != &target_b)
+        .unwrap();
+    pattern_a.move_to_source(&source(&target_a)).unwrap();
+    images(&mut a, &mut b, 1).await;
+    assert_eq!(a.metadata["w"], 1024);
+    assert_eq!(a.metadata["h"], 600);
+    assert_eq!(source(&target_b), source_b);
+    let monitors = andromon_display::enumerate_monitors().unwrap();
+    let b_after = monitors.iter().find(|m| m.device_name == source_b).unwrap();
+    // Windows closes the desktop gap when A departs. B can move, but its source,
+    // size and stream must survive; physical paths must remain unchanged.
+    assert_eq!(
+        (
+            b_after.rect.right - b_after.rect.left,
+            b_after.rect.bottom - b_after.rect.top,
+            b_after.primary
+        ),
+        (
+            b_bounds.rect.right - b_bounds.rect.left,
+            b_bounds.rect.bottom - b_bounds.rect.top,
+            b_bounds.primary
+        )
+    );
+    assert!(before.iter().all(|physical| monitors.contains(physical)));
+    println!("MULTI_CUSTOM_MODE_RECREATION_ISOLATION=passed");
 
     for (client, target) in [(&mut a, &target_a), (&mut b, &target_b)] {
         client
@@ -296,7 +406,22 @@ pub(super) async fn verify(
     );
     b.input(json!([{"k":"key","vk":135,"action":"up"}])).await;
     assert!(unsafe { GetAsyncKeyState(0x87) } >= 0);
-    assert!(b.sample().await > 160);
+    // Windows may reposition application windows when closing a desktop gap.
+    // Put fresh test content on B's current source and require it on the same
+    // media connection, rather than accepting a queued frame from before removal.
+    pattern_b.move_to_source(&source(&target_b)).unwrap();
+    b.control.send(json!({"t":"cmd","name":"keyframe"})).await;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if b.sample().await > 160 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "B did not deliver fresh content after A disconnected"
+        );
+        b.ping().await;
+    }
     assert_eq!(active_targets(), vec![target_b.clone()]);
     println!("MULTI_INPUT_AND_DISCONNECT_ISOLATION=passed");
 

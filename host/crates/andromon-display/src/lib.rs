@@ -27,9 +27,12 @@ pub const DISPLAY_COUNT_COOLDOWN: Duration = Duration::from_secs(20);
 
 mod pipe;
 use pipe::pipe_exchange;
+mod hotplug;
+pub use hotplug::{HotplugDriver, HotplugMonitor};
 mod topology;
 pub use topology::{
-    ActiveVdd, DisplayPath, SessionSource, display_paths, session_source, session_source_for,
+    ActiveVdd, DisplayPath, SessionSource, display_paths, is_managed_monitor,
+    reconcile_vdd_targets, session_source, session_source_for, validate_session_mode,
 };
 
 /// Commands the host permits itself to send to VDD.
@@ -82,6 +85,9 @@ impl VddClient {
 
     /// Runs `PING` and returns `true` only when VDD confirms it with `PONG`.
     pub async fn is_available(&self) -> bool {
+        if self.pipe_path == VDD_PIPE_PATH && HotplugDriver::is_available() {
+            return true;
+        }
         matches!(self.request(VddCommand::Ping).await, Ok(response) if response.contains("PONG"))
     }
 

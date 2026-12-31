@@ -25,8 +25,7 @@ public static class AndromonVddModeGuard {
         }
         throw new InvalidOperationException("Display layout is changing; retry the update later");
     }
-    private static bool ContainsVdd(byte[] paths, uint count) {
-        for (int i=0; i<count; i++) {
+    private static bool IsLegacyVdd(byte[] paths, int i) {
             byte[] packet=new byte[420];
             Buffer.BlockCopy(BitConverter.GetBytes(2u),0,packet,0,4);
             Buffer.BlockCopy(BitConverter.GetBytes(420u),0,packet,4,4);
@@ -35,13 +34,31 @@ public static class AndromonVddModeGuard {
             int error=DisplayConfigGetDeviceInfo(packet);
             if (error!=0) throw new System.ComponentModel.Win32Exception(error);
             string device=System.Text.Encoding.Unicode.GetString(packet,164,256);
-            if (device.IndexOf("DISPLAY#MTT1337#",StringComparison.OrdinalIgnoreCase)>=0) return true;
-        }
+            return device.IndexOf("DISPLAY#MTT1337#",StringComparison.OrdinalIgnoreCase)>=0;
+    }
+    private static bool ContainsVdd(byte[] paths, uint count) {
+        for (int i=0; i<count; i++) if (IsLegacyVdd(paths,i)) return true;
         return false;
     }
     public static void CaptureLayout() {
         ReadLayout(out Paths,out Modes,out PathCount,out ModeCount);
         if (ContainsVdd(Paths,PathCount)) throw new InvalidOperationException("An existing VDD display is active; refusing to replace its layout");
+    }
+    // Migration explicitly retires MttVDD. Keep every other active path and its
+    // original mode indices; do not capture the retiring adapter for restoration.
+    public static void CapturePhysicalLayout() {
+        byte[] allPaths; uint count;
+        ReadLayout(out allPaths,out Modes,out count,out ModeCount);
+        byte[] retained=new byte[count*72];
+        PathCount=0;
+        for (int i=0; i<count; i++) {
+            if (IsLegacyVdd(allPaths,i)) continue;
+            Buffer.BlockCopy(allPaths,i*72,retained,(int)PathCount*72,72);
+            PathCount++;
+        }
+        if (PathCount==0) throw new InvalidOperationException("No non-legacy display is active; migration cannot preserve a usable desktop");
+        Paths=new byte[PathCount*72];
+        Buffer.BlockCopy(retained,0,Paths,0,Paths.Length);
     }
     public static bool HasActiveVdd() {
         byte[] paths,modes; uint count,modeCount;

@@ -1,0 +1,137 @@
+{
+  "project": "Tabler Icons",
+  "revision": "8f13ff6ee8b01794b4a0605833e091a18f612f43",
+  "license": "MIT",
+  "icons": [
+    {
+      "name": "device-tablet-down",
+      "url": "https://raw.githubusercontent.com/tabler/tabler-icons/8f13ff6ee8b01794b4a0605833e091a18f612f43/icons/outline/device-tablet-down.svg",
+      "sha256": "51e0d87919c255ecb1658e7a318263c486c76d2b27889d67b252f8d20daa0870"
+    },
+    {
+      "name": "sun",
+      "url": "https://raw.githubusercontent.com/tabler/tabler-icons/8f13ff6ee8b01794b4a0605833e091a18f612f43/icons/outline/sun.svg",
+      "sha256": "6677490605af8987d55d6e4185b1f6c241eced65b63ccfece68cadb7ce90fbb5"
+    },
+    {
+      "name": "moon",
+      "url": "https://raw.githubusercontent.com/tabler/tabler-icons/8f13ff6ee8b01794b4a0605833e091a18f612f43/icons/outline/moon.svg",
+      "sha256": "7cabaae40eea65310da478d3cad30b23cf1d7e99adad56378f82824338079668"
+    },
+    {
+      "name": "device-desktop-check",
+      "url": "https://raw.githubusercontent.com/tabler/tabler-icons/8f13ff6ee8b01794b4a0605833e091a18f612f43/icons/outline/device-desktop-check.svg",
+      "sha256": "6cc355dd3ef5ef806a26dc3c662b1e8c6c8a9936d623b48611e8358313a7d94e"
+    },
+    {
+      "name": "network",
+      "url": "https://raw.githubusercontent.com/tabler/tabler-icons/8f13ff6ee8b01794b4a0605833e091a18f612f43/icons/outline/network.svg",
+      "sha256": "41a8ff03ae456bdbb860aa664ec2c572ef316a60e86bab223e6037b841403d78"
+    },
+    {
+      "name": "wifi",
+      "url": "https://raw.githubusercontent.com/tabler/tabler-icons/8f13ff6ee8b01794b4a0605833e091a18f612f43/icons/outline/wifi.svg",
+      "sha256": "3ae338dbaaf32c73894354408b563b3572184aec574cd31626db7aa34eb7a9b6"
+    },
+    {
+      "name": "wifi-off",
+      "url": "https://raw.githubusercontent.com/tabler/tabler-icons/8f13ff6ee8b01794b4a0605833e091a18f612f43/icons/outline/wifi-off.svg",
+      "sha256": "d12abc58a64fc1f31960b07335a735a90cc5849eb02780dd6f137b2cb59dc0c4"
+    },
+    {
+      "name": "usb",
+      "url": "https://raw.githubusercontent.com/tabler/tabler-icons/8f13ff6ee8b01794b4a0605833e091a18f612f43/icons/outline/usb.svg",
+      "sha256": "bc9610619ac34435b2ab9fb52d9ec480c3b060e79520e82fd513fc3017bef2b9"
+    },
+    {
+      "name": "devices",
+      "url": "https://raw.githubusercontent.com/tabler/tabler-icons/8f13ff6ee8b01794b4a0605833e091a18f612f43/icons/outline/devices.svg",
+      "sha256": "18ede14cb473b18dbcfb3cbbd11247e3e9cd61b228d1c7a780fe97c2e8be929a"
+    },
+    {
+      "name": "chevron-down",
+      "url": "https://raw.githubusercontent.com/tabler/tabler-icons/8f13ff6ee8b01794b4a0605833e091a18f612f43/icons/outline/chevron-down.svg",
+      "sha256": "5a2e5c2a155ce06264a3f7299073ed636142dfd0b324b747387d9cfbf9fb5e3e"
+    },
+    {
+      "name": "arrow-left",
+      "url": "https://raw.githubusercontent.com/tabler/tabler-icons/8f13ff6ee8b01794b4a0605833e091a18f612f43/icons/outline/arrow-left.svg",
+      "sha256": "12af90f1bb49b7ae62792ecf38d2fa8b39daa4753e39ebc3520d07482a90704f"
+    },
+    {
+      "name": "arrow-right",
+      "url": "https://raw.githubusercontent.com/tabler/tabler-icons/8f13ff6ee8b01794b4a0605833e091a18f612f43/icons/outline/arrow-right.svg",
+      "sha256": "7e602a26d53e78ceb788f38cb89ec1d1091130c56d7829ca294b7ed0642277c6"
+    },
+    {
+      "name": "check",
+      "url": "https://raw.githubusercontent.com/tabler/tabler-icons/8f13ff6ee8b01794b4a0605833e091a18f612f43/icons/outline/check.svg",
+      "sha256": "e206067a7d570997b5b3a7d30ab287c0b15a492787649a8b96dff8fad2862fbe"
+    },
+    {
+      "name": "chevron-right",
+      "url": "https://raw.githubusercontent.com/tabler/tabler-icons/8f13ff6ee8b01794b4a0605833e091a18f612f43/icons/outline/chevron-right.svg",
+      "sha256": "83733bb6e03e1d20fd2674d06a493642c8ea6eef76c44ebb2239b9ef17dedff7"
+    },
+    {
+      "name": "device-tablet",
+      "url": "https://raw.githubusercontent.com/tabler/tabler-icons/8f13ff6ee8b01794b4a0605833e091a18f612f43/icons/outline/device-tablet.svg",
+      "sha256": "b1b1e9763f930f6231e192d863a535cec4816ee2f297f7eec201989a6b166cb6"
+    },
+    {
+      "name": "hand-move",
+      "url": "https://raw.githubusercontent.com/tabler/tabler-icons/8f13ff6ee8b01794b4a0605833e091a18f612f43/icons/outline/hand-move.svg",
+      "sha256": "80806392ea9120687c65dbfb00f0a7ab21982468b498bd093c6e1f6e80791739"
+    },
+    {
+      "name": "keyboard",
+      "url": "https://raw.githubusercontent.com/tabler/tabler-icons/8f13ff6ee8b01794b4a0605833e091a18f612f43/icons/outline/keyboard.svg",
+      "sha256": "9e290c3ff26878fad5fcf338eb5c8dc203651a20cc1806fd6d6f40625668c90b"
+    },
+    {
+      "name": "menu-2",
+      "url": "https://raw.githubusercontent.com/tabler/tabler-icons/8f13ff6ee8b01794b4a0605833e091a18f612f43/icons/outline/menu-2.svg",
+      "sha256": "bcef199c5e53082a56c7bf33d4c48181b71373eb5d923cce8884aca09d106842"
+    },
+    {
+      "name": "mouse",
+      "url": "https://raw.githubusercontent.com/tabler/tabler-icons/8f13ff6ee8b01794b4a0605833e091a18f612f43/icons/outline/mouse.svg",
+      "sha256": "d3124e24772f19036807c2f212118dee8684770c1589e8dafa95d1e0d023a63e"
+    },
+    {
+      "name": "player-stop",
+      "url": "https://raw.githubusercontent.com/tabler/tabler-icons/8f13ff6ee8b01794b4a0605833e091a18f612f43/icons/outline/player-stop.svg",
+      "sha256": "9ed8cfd7b7cffbc925dae2c28ad5fb5115f3db451511acc47348e01cb862e291"
+    },
+    {
+      "name": "refresh",
+      "url": "https://raw.githubusercontent.com/tabler/tabler-icons/8f13ff6ee8b01794b4a0605833e091a18f612f43/icons/outline/refresh.svg",
+      "sha256": "9dd8ab8cac268489501cbb0a106d93cc3f367add493d20c47ec1e1d9804c760a"
+    },
+    {
+      "name": "rotate",
+      "url": "https://raw.githubusercontent.com/tabler/tabler-icons/8f13ff6ee8b01794b4a0605833e091a18f612f43/icons/outline/rotate.svg",
+      "sha256": "0e636ebe8fd2edef0bb3efcff307b02a597839252b670ead43b9b55c8a4c986e"
+    },
+    {
+      "name": "settings",
+      "url": "https://raw.githubusercontent.com/tabler/tabler-icons/8f13ff6ee8b01794b4a0605833e091a18f612f43/icons/outline/settings.svg",
+      "sha256": "ef9cf42d822c00b4fad5bc5eeceddd4e1ec3774bb7ddd09891d0fba274bc3e95"
+    },
+    {
+      "name": "shield-check",
+      "url": "https://raw.githubusercontent.com/tabler/tabler-icons/8f13ff6ee8b01794b4a0605833e091a18f612f43/icons/outline/shield-check.svg",
+      "sha256": "7d12a28bb5b8ba69445a94118aa96b57a513f8d45e23974665f25c597eaccc30"
+    },
+    {
+      "name": "trash",
+      "url": "https://raw.githubusercontent.com/tabler/tabler-icons/8f13ff6ee8b01794b4a0605833e091a18f612f43/icons/outline/trash.svg",
+      "sha256": "4b90fa07a6d980736951d9e83b91432972b2bcecf81be4578608a0983f2ebc9d"
+    },
+    {
+      "name": "x",
+      "url": "https://raw.githubusercontent.com/tabler/tabler-icons/8f13ff6ee8b01794b4a0605833e091a18f612f43/icons/outline/x.svg",
+      "sha256": "9350785360414c39450c3505f17d1745e55a7534edace8548e30cf49e3727d43"
+    }
+  ]
+}

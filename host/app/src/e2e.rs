@@ -147,6 +147,8 @@ async fn full_host_protocol_and_mode_changes() {
     crate::configure_test_encoder();
     let before = andromon_display::enumerate_monitors().unwrap();
     let dir = std::env::temp_dir().join(format!("andromon-e2e-{}", std::process::id()));
+    andromon_log::configure(dir.join("native-test.log"), true).unwrap();
+    println!("E2E_DIAGNOSTICS={}", dir.join("native-test.log").display());
     let identity = HostIdentity::load_or_create(&dir).unwrap();
     let tls = HostTls::from_identity(&identity, "127.0.0.1".parse().unwrap()).unwrap();
     let mut roots = RootCertStore::empty();
@@ -167,10 +169,11 @@ async fn full_host_protocol_and_mode_changes() {
         tokio::spawn(async move { media_runtime.serve_media(media_listener, &media_tls).await });
     let trust = Arc::new(Mutex::new(TrustStore::load_or_create(&dir).unwrap()));
     let presenter = Arc::new(CodePresenter::default());
-    let host = HostInfo::new("aabbccdd".into(), "Acceptance test".into(), true)
+    let mut host = HostInfo::new("aabbccdd".into(), "Acceptance test".into(), true)
         .with_trust_store(Arc::clone(&trust))
         .with_pairing_presenter(presenter.clone())
         .with_session_factory(runtime.clone());
+    host.max_sessions = runtime.capacity();
     let control_server =
         tokio::spawn(
             async move { andromon_net::serve_tls_forever(control_listener, host, &tls).await },
@@ -233,16 +236,31 @@ async fn full_host_protocol_and_mode_changes() {
     .await;
     udp::verify(&runtime, &connector, media_address).await;
     wait_restored(&before).await;
-    multiple::verify(
-        &runtime,
-        &connector,
-        control_address,
-        media_address,
-        &presenter,
-        &trust,
-        &before,
-    )
-    .await;
+    if runtime.capacity() >= 4 {
+        multiple::verify(
+            &runtime,
+            &connector,
+            control_address,
+            media_address,
+            &presenter,
+            &trust,
+            &before,
+        )
+        .await;
+    } else {
+        use andromon_net::{SessionFactory, SessionStartError};
+        let first = runtime.start("single-limit-a").unwrap();
+        assert_eq!(runtime.capacity(), 1);
+        assert!(matches!(
+            runtime.start("single-limit-b"),
+            Err(SessionStartError::Busy)
+        ));
+        assert!(first.is_active());
+        assert_eq!(runtime.session_status().len(), 1);
+        drop(first);
+        wait_restored(&before).await;
+        println!("SINGLE_TARGET_LIMIT_AND_FIRST_SESSION_PRESERVED=passed");
+    }
     control_server.abort();
     media_server.abort();
     std::fs::remove_dir_all(dir).unwrap();
@@ -389,11 +407,7 @@ async fn verify_touch_coordinates(control: &mut Peer) {
             }
         }
     }
-    let vdd = andromon_capture::active_monitors()
-        .unwrap()
-        .into_iter()
-        .find(|monitor| monitor.friendly_name.contains("VDD by MTT"))
-        .expect("active VDD");
+    let vdd = andromon_display::session_source().expect("active VDD");
     let monitor = andromon_display::enumerate_monitors()
         .unwrap()
         .into_iter()

@@ -2,7 +2,7 @@
 use super::WindowContext;
 use windows::Win32::{
     Foundation::{HWND, LPARAM, RECT, WPARAM},
-    Graphics::Gdi::{CreateFontIndirectW, DeleteObject, LOGFONTW},
+    Graphics::Gdi::{CreateFontIndirectW, DeleteObject, InvalidateRect, LOGFONTW},
     UI::{
         HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow},
         WindowsAndMessaging::{
@@ -35,95 +35,69 @@ pub(super) fn resize(window: HWND, context: &mut WindowContext) {
     unsafe {
         let dpi = GetDpiForWindow(window).max(96);
         let scale = |value: i32| value * i32::try_from(dpi).unwrap_or(96) / 96;
-        let pairing = context
-            .state
-            .pairing
-            .lock()
-            .is_ok_and(|value| value.is_some());
-        let diagnostic = !context.diagnostic_text.is_empty();
         let status_height =
-            48 + i32::try_from(context.session_rows.saturating_sub(1)).unwrap_or(0) * 18;
-        let mut y = status_height + 28;
-        let pair_y = y;
-        if pairing {
-            y += 60;
-        }
-        let buttons_y = y;
-        y += 34;
-        let devices_y = y;
-        if context.devices_open {
-            y += 150;
-        }
-        let diagnostic_y = y;
-        if diagnostic {
-            y += 112;
-        }
-        let height = scale(y + 4);
+            text_height(window, context.font, &context.status_text, scale(320), dpi).max(90);
+        let information_y = 16 + status_height + 12;
+        let base_height = (information_y + 230).max(348);
+        let devices_y = base_height;
+        let height = scale(base_height + if context.devices_open { 168 } else { 0 });
         if context.content_height == height {
             return;
         }
         context.content_height = height;
-        let width = 400;
         let next_font = create_font(dpi);
-        if !next_font.is_invalid() {
-            SendMessageW(
-                context.connection,
-                WM_SETFONT,
-                Some(WPARAM(next_font.0 as usize)),
-                Some(LPARAM(1)),
-            );
-        }
-        let _ = MoveWindow(
+        // Both the list rows and collapsed field must follow DPI and button height.
+        SendMessageW(
             context.connection,
-            scale(152),
-            scale(buttons_y),
-            scale(96),
-            scale(100),
-            true,
+            windows::Win32::UI::WindowsAndMessaging::CB_SETITEMHEIGHT,
+            Some(WPARAM(usize::MAX)),
+            Some(LPARAM(scale(24) as isize)),
         );
-        let mut combo_rect = RECT::default();
-        let _ = GetWindowRect(context.connection, &raw mut combo_rect);
-        let button_height = (combo_rect.bottom - combo_rect.top).max(scale(20));
+        SendMessageW(
+            context.connection,
+            windows::Win32::UI::WindowsAndMessaging::CB_SETITEMHEIGHT,
+            Some(WPARAM(0)),
+            Some(LPARAM(scale(24) as isize)),
+        );
         let controls = [
-            (context.status, 16, 16, width, status_height, true),
-            (context.pairing, 16, pair_y, width, 52, pairing),
-            (context.device_toggle, 16, buttons_y, 128, 32, true),
-            (context.connection, 152, buttons_y, 96, 100, true),
-            (context.diagnose, 256, buttons_y, 160, 32, true),
+            (context.download, 364, 16, 56, 30, true),
+            (context.theme_toggle, 428, 16, 56, 30, true),
+            (context.version, 364, 54, 120, 30, true),
+            (context.status, 16, 16, 336, status_height, true),
+            (context.information_label, 16, information_y, 336, 20, true),
             (
-                context.label,
-                16,
-                devices_y,
-                width,
-                22,
-                context.devices_open,
+                context.diagnostic,
+                17,
+                information_y + 25,
+                334,
+                base_height - information_y - 42,
+                true,
             ),
+            (context.connection, 364, base_height - 84, 120, 160, true),
+            (context.setup, 364, base_height - 122, 120, 30, true),
+            (context.device_toggle, 364, base_height - 46, 120, 30, true),
+            (context.diagnose, 364, base_height - 160, 120, 30, true),
+            (context.label, 16, devices_y, 468, 22, context.devices_open),
             (
                 context.devices,
                 16,
-                devices_y + 24,
-                width,
-                76,
+                devices_y + 26,
+                468,
+                78,
                 context.devices_open,
             ),
             (
                 context.revoke,
                 16,
-                devices_y + 108,
-                width,
+                devices_y + 116,
+                468,
                 30,
                 context.devices_open,
             ),
-            (context.diagnostic, 16, diagnostic_y, width, 100, diagnostic),
         ];
+        // Force one identical control height, including the collapsed combo box.
         for (handle, x, top, w, h, visible) in controls {
-            let control_height =
-                if [context.device_toggle, context.diagnose, context.revoke].contains(&handle) {
-                    button_height
-                } else {
-                    scale(h)
-                };
-            let _ = MoveWindow(handle, scale(x), scale(top), scale(w), control_height, true);
+            let _ = MoveWindow(handle, scale(x), scale(top), scale(w), scale(h), true);
             let _ = ShowWindow(handle, if visible { SW_SHOW } else { SW_HIDE });
             if !next_font.is_invalid() {
                 SendMessageW(
@@ -134,12 +108,42 @@ pub(super) fn resize(window: HWND, context: &mut WindowContext) {
                 );
             }
         }
+        let mut combo_rect = RECT::default();
+        let _ = GetWindowRect(context.connection, &raw mut combo_rect);
+        let button_height = (combo_rect.bottom - combo_rect.top).max(scale(24));
+        for (handle, x, top, w) in [
+            (context.download, 364, 16, 56),
+            (context.theme_toggle, 428, 16, 56),
+            (context.version, 364, 54, 120),
+            (context.diagnose, 364, base_height - 160, 120),
+            (context.setup, 364, base_height - 122, 120),
+            (context.device_toggle, 364, base_height - 46, 120),
+            (context.revoke, 16, devices_y + 116, 468),
+        ] {
+            let _ = MoveWindow(handle, scale(x), scale(top), scale(w), button_height, true);
+        }
+        let mut format = RECT::default();
+        let _ = windows::Win32::UI::WindowsAndMessaging::GetClientRect(
+            context.diagnostic,
+            &raw mut format,
+        );
+        format.left += scale(8);
+        format.top += scale(6);
+        format.right -= scale(8);
+        format.bottom -= scale(6);
+        SendMessageW(
+            context.diagnostic,
+            windows::Win32::UI::Controls::EM_SETRECT,
+            None,
+            Some(LPARAM((&raw const format) as isize)),
+        );
         if !next_font.is_invalid() {
             let _ = DeleteObject(context.font.into());
             context.font = next_font;
+            context.information_style_dark = None;
         }
         let mut outer = RECT {
-            right: scale(432),
+            right: scale(500),
             bottom: height,
             ..Default::default()
         };
@@ -155,6 +159,9 @@ pub(super) fn resize(window: HWND, context: &mut WindowContext) {
             outer.bottom - outer.top,
             SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
         );
+        // Moving children only invalidates their uncovered regions. The information
+        // frame belongs to the parent, so repaint it after all final bounds are set.
+        let _ = InvalidateRect(Some(window), None, true);
     }
 }
 
@@ -168,4 +175,45 @@ fn create_font(dpi: u32) -> windows::Win32::Graphics::Gdi::HFONT {
     }
     // SAFETY: LOGFONTW is initialized and valid for this call.
     unsafe { CreateFontIndirectW(&raw const font) }
+}
+
+fn text_height(
+    window: HWND,
+    font: windows::Win32::Graphics::Gdi::HFONT,
+    value: &str,
+    width: i32,
+    dpi: u32,
+) -> i32 {
+    use windows::Win32::Graphics::Gdi::{
+        DEFAULT_GUI_FONT, DT_CALCRECT, DT_NOPREFIX, DT_WORDBREAK, DrawTextW, GetDC, GetStockObject,
+        ReleaseDC, SelectObject,
+    };
+    if value.is_empty() {
+        return 16;
+    }
+    // SAFETY: the HDC is borrowed and released on the same thread, and the original font is restored.
+    unsafe {
+        let dc = GetDC(Some(window));
+        let object = if font.is_invalid() {
+            GetStockObject(DEFAULT_GUI_FONT)
+        } else {
+            font.into()
+        };
+        let old = SelectObject(dc, object);
+        let mut rect = RECT {
+            right: width,
+            ..Default::default()
+        };
+        let mut text: Vec<u16> = value.encode_utf16().collect();
+        DrawTextW(
+            dc,
+            &mut text,
+            &raw mut rect,
+            DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX,
+        );
+        SelectObject(dc, old);
+        ReleaseDC(Some(window), dc);
+        (rect.bottom * 96 + i32::try_from(dpi).unwrap_or(96) - 1) / i32::try_from(dpi).unwrap_or(96)
+            + 16
+    }
 }

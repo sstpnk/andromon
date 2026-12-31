@@ -34,3 +34,4 @@ if (-not (Test-Path -LiteralPath $driver)) {
     Expand-Archive -LiteralPath (Join-Path $vendor 'VirtualDisplayDriver-x64.Driver.Only-26.12.3.zip') -DestinationPath $driver
 }
 Write-Output 'HOST_DEPENDENCIES_VERIFIED=true'
+& (Join-Path $PSScriptRoot 'fetch-hotplug-vdd.ps1') -DestinationDirectory $vendor

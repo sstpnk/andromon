@@ -3,14 +3,18 @@ param(
     [Parameter(Mandatory)][string]$ExecutablePath,
     [Parameter(Mandatory)][int]$HostProcessId,
     [Parameter(Mandatory)][string]$ResultPath,
-    [switch]$SkipUdpFallback
+    [switch]$SkipUdpFallback,
+    [string]$LocalAddress='192.168.42.2',
+    [string]$PeerAddress='192.168.42.129',
+    [ValidateSet('USB','WIFI')][string]$Transport='USB'
 )
 $ErrorActionPreference = 'Stop'
-$localAddress = '192.168.42.2'
-$peerAddress = '192.168.42.129'
+$localAddress = ([ipaddress]::Parse($LocalAddress)).ToString()
+$peerAddress = ([ipaddress]::Parse($PeerAddress)).ToString()
+if($localAddress -eq $peerAddress -or ([ipaddress]$localAddress).AddressFamily -ne 'InterNetwork' -or ([ipaddress]$peerAddress).AddressFamily -ne 'InterNetwork'){throw 'Two distinct IPv4 endpoints are required.'}
 $rulePrefix = 'Andromon.Acceptance.' + [guid]::NewGuid().ToString('N')
 $ruleNames = @()
-$report = [ordered]@{ Success=$false; State='Starting'; UdpFallback=$false; NetworkRestored=$false }
+$report = [ordered]@{ Success=$false; State='Starting'; Transport=$Transport;LocalAddress=$localAddress;PeerAddress=$peerAddress;UdpFallback=$false;NetworkRestored=$false }
 
 function Save-Report { $report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $ResultPath -Encoding utf8 }
 function Get-Channels {
@@ -42,7 +46,8 @@ try {
     }
     $ip = Get-NetIPAddress -IPAddress $localAddress -AddressFamily IPv4
     $identity = Get-CimInstance Win32_NetworkAdapter -Filter "InterfaceIndex=$($ip.InterfaceIndex)"
-    if ($identity.PNPDeviceID -notmatch '^USB\\VID_17EF&PID_79E4&MI_00\\') { throw 'Unexpected USB interface' }
+    if ($Transport -eq 'USB' -and $identity.PNPDeviceID -notmatch '^USB\\VID_17EF&PID_79E4&MI_00\\') { throw 'Unexpected USB interface' }
+    if ($Transport -eq 'WIFI' -and -not $identity.PhysicalAdapter) { throw 'Wi-Fi acceptance requires the physical LAN interface, not a virtual or VPN adapter.' }
     $adapter = Get-NetAdapter -InterfaceIndex $ip.InterfaceIndex
     if ($adapter.Status -ne 'Up') { throw 'USB link is not active' }
     $original = @(Get-Channels)
@@ -72,6 +77,7 @@ try {
     $report.State = 'TestingNetworkGap'; Save-Report
     . (Join-Path $PSScriptRoot 'tcp-recovery-test-helpers.ps1')
     $tcpRule = Add-TestRule 'NetworkTcp' 'TCP' @('44777-44778') 'Inbound'
+    $tcpOutboundRule = Add-TestRule 'NetworkTcpOutbound' 'TCP' @('44777-44778') 'Outbound'
     $allUdpRule = Add-TestRule 'NetworkUdp' 'UDP' @('Any')
     $report.ClosedChannels = @(Reset-AndromonTcpChannels $executable $HostProcessId $localAddress $peerAddress)
     $gapStarted = [DateTime]::UtcNow
@@ -83,16 +89,23 @@ try {
         if ($channels.Count -lt 2 -or (ConvertTo-Json -InputObject $channels -Compress) -ne $originalJson) { $observedBreak = $true }
     } while ([DateTime]::UtcNow -lt $deadline)
     Remove-TestRule $tcpRule
+    Remove-TestRule $tcpOutboundRule
     Remove-TestRule $allUdpRule
     $report.ObservedBreak = $observedBreak
     $report.State = 'WaitingForReconnect'; Save-Report
     $deadline = [DateTime]::UtcNow.AddSeconds(40)
+    $stableSince=$null
+    $previous=''
     do {
         Start-Sleep -Milliseconds 500
         $channels = @(Get-Channels)
         if ($observedBreak -and $channels.Count -eq 2 -and (ConvertTo-Json -InputObject $channels -Compress) -ne $originalJson) {
-            $report.NetworkRestored = $true
-            break
+            $current=ConvertTo-Json -InputObject $channels -Compress
+            if($current -ne $previous -or -not $stableSince){$stableSince=[DateTime]::UtcNow}
+            $previous=$current
+            if(([DateTime]::UtcNow-$stableSince).TotalSeconds -ge 3){$report.NetworkRestored = $true;break}
+        } else {
+            $stableSince=$null
         }
     } while ([DateTime]::UtcNow -lt $deadline)
     $report.After = $channels

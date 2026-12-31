@@ -4,21 +4,21 @@ version = 4
 
 [[package]]
 name = "andromon-capture"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "windows-capture",
 ]
 
 [[package]]
 name = "andromon-discovery"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "mdns-sd",
 ]
 
 [[package]]
 name = "andromon-display"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "andromon-log",
  "tokio",
@@ -27,7 +27,7 @@ dependencies = [
 
 [[package]]
 name = "andromon-encode"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "andromon-log",
  "andromon-proto",
@@ -37,7 +37,7 @@ dependencies = [
 
 [[package]]
 name = "andromon-host"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "andromon-capture",
  "andromon-discovery",
@@ -57,6 +57,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sha2",
  "socket2",
  "tokio",
  "tokio-rustls",
@@ -66,7 +67,7 @@ dependencies = [
 
 [[package]]
 name = "andromon-input"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "andromon-display",
  "windows",
@@ -74,11 +75,11 @@ dependencies = [
 
 [[package]]
 name = "andromon-log"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "andromon-net"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "andromon-log",
  "andromon-proto",
@@ -96,11 +97,11 @@ dependencies = [
 
 [[package]]
 name = "andromon-proto"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "andromon-security"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "andromon-trust",
  "rcgen",
@@ -111,7 +112,7 @@ dependencies = [
 
 [[package]]
 name = "andromon-stream"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "andromon-capture",
  "andromon-encode",
@@ -129,7 +130,7 @@ dependencies = [
 
 [[package]]
 name = "andromon-trust"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rand_core",
  "rcgen",

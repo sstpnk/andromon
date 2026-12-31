@@ -26,6 +26,14 @@ pub(super) struct HostConfig {
     pub(super) encoder: String,
     #[serde(default)]
     pub(super) diagnostic_logging: bool,
+    #[serde(default)]
+    pub(super) usb_mode: bool,
+    #[serde(default = "default_dark")]
+    pub(super) dark_mode: bool,
+}
+
+fn default_dark() -> bool {
+    true
 }
 
 fn default_encoder() -> String {
@@ -76,19 +84,22 @@ impl HostConfig {
             language: default_language(),
             encoder: default_encoder(),
             diagnostic_logging: false,
+            usb_mode: false,
+            dark_mode: true,
         }
     }
 
     pub(super) fn save_logging(data_dir: &Path, enabled: bool) -> io::Result<()> {
+        Self::save_flag(data_dir, "diagnostic_logging", enabled)
+    }
+
+    pub(super) fn save_flag(data_dir: &Path, name: &str, enabled: bool) -> io::Result<()> {
         let path = data_dir.join(CONFIG_FILE);
         let text = fs::read_to_string(&path)?;
         let mut table = text
             .parse::<toml::Table>()
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-        table.insert(
-            "diagnostic_logging".to_owned(),
-            toml::Value::Boolean(enabled),
-        );
+        table.insert(name.to_owned(), toml::Value::Boolean(enabled));
         let serialized = toml::to_string_pretty(&table)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         let temporary = data_dir.join(format!(
@@ -201,6 +212,22 @@ fn generate_host_id(host_name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn connection_and_theme_preferences_survive_restart() {
+        let directory = test_data_dir("ui-preferences");
+        let initial = HostConfig::load_or_create(&directory).unwrap();
+        assert!(initial.dark_mode);
+        assert!(!initial.usb_mode);
+        HostConfig::save_flag(&directory, "usb_mode", true).unwrap();
+        HostConfig::save_flag(&directory, "dark_mode", false).unwrap();
+        HostConfig::save_logging(&directory, true).unwrap();
+        let loaded = HostConfig::load_or_create(&directory).unwrap();
+        assert!(loaded.usb_mode && loaded.diagnostic_logging);
+        assert!(!loaded.dark_mode);
+        assert_eq!(initial.host_id, loaded.host_id);
+        fs::remove_dir_all(directory).unwrap();
+    }
 
     #[test]
     fn logging_preference_defaults_off_and_preserves_other_settings() {

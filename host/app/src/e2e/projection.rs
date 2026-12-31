@@ -88,13 +88,16 @@ pub(super) async fn verify(control: &mut Peer, media: &mut Peer, pattern: &crate
     assert_eq!(
         active
             .iter()
-            .filter(|path| path.target_device_path.contains("MTT1337"))
+            .filter(|path| andromon_display::is_managed_monitor(
+                &path.target_device_path,
+                &path.target_name
+            ))
             .count(),
         1
     );
     let target = active
         .iter()
-        .find(|p| p.target_device_path.contains("MTT1337"))
+        .find(|p| andromon_display::is_managed_monitor(&p.target_device_path, &p.target_name))
         .unwrap()
         .target_device_path
         .clone();

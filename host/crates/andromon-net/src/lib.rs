@@ -183,18 +183,6 @@ pub trait SessionLease: Send {
     /// Supplies bounded decoder/network feedback for this authenticated session.
     fn feedback(&mut self, _stats: ClientStats) {}
 
-    /// Publishes the local Android UI hit area for this session.
-    /// # Errors
-    /// Returns an error when geometry is invalid or local mouse capture is unavailable.
-    fn configure_ui(&mut self, _layout: UiLayout) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// Takes the next locally captured mouse event for the authenticated client.
-    fn poll_ui(&mut self) -> Option<UiPointer> {
-        None
-    }
-
     /// Requests decoder recovery with a new IDR frame.
     ///
     /// # Errors
@@ -356,7 +344,7 @@ async fn run_control_session(connection: &mut ControlConnection, host: HostInfo)
 
     let mut pairing_binding = None;
     let mut session: Option<Box<dyn SessionLease>> = None;
-    let mut cancellation_check = tokio::time::interval(Duration::from_millis(16));
+    let mut cancellation_check = tokio::time::interval(Duration::from_millis(250));
     let mut last_activity = Instant::now();
     loop {
         let frame = next_control_frame(
@@ -444,17 +432,6 @@ async fn run_control_session(connection: &mut ControlConnection, host: HostInfo)
                         .await?;
                 }
             }
-            "ui_layout" if session.is_some() => {
-                let accepted = serde_json::from_slice::<UiLayout>(&frame.payload)
-                    .ok()
-                    .filter(UiLayout::valid)
-                    .is_some_and(|layout| session.as_mut().unwrap().configure_ui(layout).is_ok());
-                if !accepted {
-                    connection
-                        .write_error(message.message_id, "E_INPUT")
-                        .await?;
-                }
-            }
             "ping" if session.is_some() => {
                 let incoming: serde_json::Value =
                     serde_json::from_slice(&frame.payload).map_err(to_io_error)?;
@@ -516,9 +493,6 @@ async fn next_control_frame(
             frame = connection.read_next() => return frame,
             _ = cancellation_check.tick() => {
                 if session.as_ref().is_some_and(|lease| !lease.is_active()) { return Ok(None); }
-                if let Some(pointer) = session.as_mut().and_then(|lease| lease.poll_ui()) {
-                    connection.write_json(&serde_json::json!({"t":"ui_pointer","action":pointer.action,"x":pointer.x,"y":pointer.y,"wheel":pointer.wheel})).await?;
-                }
                 let idle_limit = if session.is_some() { Duration::from_secs(6) } else { Duration::from_secs(150) };
                 if last_activity.elapsed() >= idle_limit { return Ok(None); }
             }
@@ -705,7 +679,7 @@ impl<'a> HelloAck<'a> {
             paired,
             max_sessions: host.max_sessions,
             features: if host.session_factory.is_some() {
-                vec!["remote_ui", "adaptive_quality"]
+                vec!["adaptive_quality"]
             } else {
                 Vec::new()
             },
@@ -772,32 +746,6 @@ pub struct ClientStats {
     pub queue_ms: f64,
     pub rtt_ms: f64,
     pub jitter_ms: f64,
-}
-
-/// Normalized button bounds in the image; modal UI captures this monitor's pointer input.
-#[derive(Clone, Copy, Debug, Deserialize)]
-pub struct UiLayout {
-    pub left: f64,
-    pub top: f64,
-    pub right: f64,
-    pub bottom: f64,
-    pub modal: bool,
-}
-impl UiLayout {
-    fn valid(&self) -> bool {
-        [self.left, self.top, self.right, self.bottom]
-            .iter()
-            .all(|v| (0.0..=1.0).contains(v))
-            && self.left < self.right
-            && self.top < self.bottom
-    }
-}
-/// Mouse input redirected to the client's own UI, never to Android system windows.
-pub struct UiPointer {
-    pub action: &'static str,
-    pub x: f64,
-    pub y: f64,
-    pub wheel: f64,
 }
 
 impl ClientStats {

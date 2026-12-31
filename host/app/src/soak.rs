@@ -127,12 +127,7 @@ impl Pattern {
     }
 
     pub(super) fn start() -> io::Result<Self> {
-        let name = andromon_capture::active_monitors()
-            .map_err(io::Error::other)?
-            .into_iter()
-            .find(|monitor| monitor.friendly_name.contains("VDD by MTT"))
-            .ok_or_else(|| io::Error::other("VDD not active"))?
-            .device_name;
+        let name = andromon_display::session_source()?.device_name;
         Self::start_for(&name, 0x0030_3030)
     }
 

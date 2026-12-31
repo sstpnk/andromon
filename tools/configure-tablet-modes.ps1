@@ -34,8 +34,8 @@ try {
     if ($null -eq $resolutions) { throw 'Unsupported VDD settings format.' }
     $countNode = $document.SelectSingleNode('/vdd_settings/monitors/count')
     if ($null -eq $countNode -or $countNode.InnerText -notmatch '^\d+$') { throw 'Unsupported VDD monitor count.' }
-    $poolChanged = [int]$countNode.InnerText -lt 4
-    if ($poolChanged) { $countNode.InnerText = '4' }
+    $countChanged = [int]$countNode.InnerText -ne 1
+    if ($countChanged) { $countNode.InnerText = '1' }
     $result.DisplayCount = [int]$countNode.InnerText
     $added = @()
     foreach ($mode in @(@(800,600),@(1024,600),@(1024,768),@(1280,720),@(1280,800),@(1366,768),@(1440,900),@(1600,900),@(1920,1080),@(1920,1200))) {
@@ -48,7 +48,7 @@ try {
         [void]$resolutions.AppendChild($node)
         $added += "${width}x$height"
     }
-    if ($OnlyIfNeeded -and -not $poolChanged -and $added.Count -eq 0 -and $oldDirectory -eq $directory) {
+    if ($OnlyIfNeeded -and -not $countChanged -and $added.Count -eq 0 -and $oldDirectory -eq $directory) {
         $result.Succeeded = $true
         $result.SettingsPath = $SettingsPath
         $result.Added = @()

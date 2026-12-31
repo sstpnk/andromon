@@ -33,6 +33,8 @@ pub struct HostRuntime {
     registry: Arc<Mutex<Registry>>,
     media_port: u16,
     targets: Vec<String>,
+    hotplug: Option<Arc<andromon_display::HotplugDriver>>,
+    limit: u8,
     media_alive: AtomicBool,
     _apartment: crate::apartment::MtaLifetime,
 }
@@ -90,8 +92,6 @@ struct ModeChange {
 }
 
 struct Lease {
-    target: String,
-    mouse: Option<crate::mouse_ui::MouseBridge>,
     registry: Arc<Mutex<Registry>>,
     info: SessionInfo,
     cancelled: Arc<AtomicBool>,
@@ -127,6 +127,7 @@ impl HostRuntime {
     }
 
     pub fn with_limit(media_port: u16, limit: u8) -> Result<Self, String> {
+        let hotplug = andromon_display::HotplugDriver::connect().ok();
         let mut targets: Vec<_> = andromon_display::display_paths()
             .map_err(|e| e.to_string())?
             .into_iter()
@@ -145,12 +146,36 @@ impl HostRuntime {
             registry: Arc::new(Mutex::new(Registry::default())),
             media_port,
             targets,
+            hotplug,
+            limit: limit.min(4),
             media_alive: AtomicBool::new(true),
             _apartment: crate::apartment::MtaLifetime::new()?,
         })
     }
     pub fn capacity(&self) -> u8 {
+        if self.hotplug.is_some() {
+            return self.limit;
+        }
         u8::try_from(self.targets.len()).unwrap_or(0)
+    }
+
+    /// Holds the same lock as start/drop through the complete topology update.
+    /// A target being opened must never be mistaken for an unused reserved target.
+    pub fn reconcile_displays(&self) -> Result<usize, String> {
+        if self.hotplug.is_some() {
+            return Ok(0);
+        }
+        let registry = match self.registry.try_lock() {
+            Ok(registry) => registry,
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(0),
+            Err(error) => return Err(error.to_string()),
+        };
+        let leased: Vec<_> = registry
+            .slots
+            .values()
+            .map(|slot| slot.target.clone())
+            .collect();
+        andromon_display::reconcile_vdd_targets(&leased).map_err(|error| error.to_string())
     }
 
     pub fn disconnect(&self, client_id: &str) -> Result<(), String> {
@@ -440,7 +465,8 @@ fn run_media(
                     let Ok(frame) = frame.to_frame() else {
                         break;
                     };
-                    if handle.block_on(media.send(&frame)).is_err() {
+                    if let Err(error) = handle.block_on(media.send(&frame)) {
+                        andromon_log::event!("andromon: media transmission stopped: {error}");
                         break;
                     }
                     last_packet = Instant::now();
@@ -481,13 +507,14 @@ fn replace_stream(
     if let Err(error) = stream.stop() {
         andromon_log::event!("andromon: previous capture ended: {error}");
     }
-    let monitor = {
+    let (monitor, target) = {
         let mut worker = display.lock().map_err(|error| error.to_string())?;
-        if command.apply_display {
+        let monitor = if command.apply_display {
             worker.set_mode(command.width, command.height, command.refresh)?
         } else {
             worker.monitor.clone()
-        }
+        };
+        (monitor, worker.target().to_owned())
     };
     let (next, first, metadata) =
         prepare_video(&monitor, command.fps, command.bitrate_kbps, Some(&timeline))?;
@@ -511,6 +538,7 @@ fn replace_stream(
         .get_mut(session_id)
         .ok_or("session expired")?;
     slot.info.mode = mode;
+    slot.target = target;
     slot.info.video = SessionVideo {
         codec: "h264".into(),
         profile: metadata.profile.clone(),
@@ -527,7 +555,7 @@ impl SessionFactory for HostRuntime {
             return Err("media listener is unavailable".into());
         }
         let mut registry = self.registry.lock().map_err(|error| error.to_string())?;
-        if self.targets.is_empty() {
+        if self.capacity() == 0 {
             return Err("virtual display pool is unavailable".into());
         }
         if registry
@@ -537,13 +565,22 @@ impl SessionFactory for HostRuntime {
         {
             return Err(SessionStartError::Busy);
         }
-        let target = self
-            .targets
-            .iter()
-            .find(|target| !registry.slots.values().any(|slot| &slot.target == *target))
-            .ok_or(SessionStartError::Busy)?
-            .clone();
-        let worker = SessionWorker::spawn_for(&target).map_err(|error| error.to_string())?;
+        if registry.slots.len() >= usize::from(self.capacity()) {
+            return Err(SessionStartError::Busy);
+        }
+        let worker = if let Some(driver) = &self.hotplug {
+            SessionWorker::spawn_hotplug(driver, monitor_identity(client_id))
+                .map_err(|error| error.to_string())?
+        } else {
+            let target = self
+                .targets
+                .iter()
+                .find(|target| !registry.slots.values().any(|slot| &slot.target == *target))
+                .ok_or(SessionStartError::Busy)?
+                .clone();
+            SessionWorker::spawn_for(&target).map_err(|error| error.to_string())?
+        };
+        let target = worker.target().to_owned();
         let monitor = worker.monitor.clone();
         let display = Arc::new(Mutex::new(worker));
         let (stream, first, metadata) = prepare_video(&monitor, FPS, BITRATE_KBPS, None)?;
@@ -570,7 +607,7 @@ impl SessionFactory for HostRuntime {
             Slot {
                 #[cfg(test)]
                 decoded: 0,
-                target: target.clone(),
+                target,
                 client_id: client_id.to_owned(),
                 info: info.clone(),
                 stream: Some(stream),
@@ -587,8 +624,6 @@ impl SessionFactory for HostRuntime {
             },
         );
         Ok(Box::new(Lease {
-            target,
-            mouse: None,
             registry: Arc::clone(&self.registry),
             info,
             cancelled,
@@ -686,19 +721,6 @@ impl SessionLease for Lease {
         }
     }
 
-    fn configure_ui(&mut self, layout: andromon_net::UiLayout) -> Result<(), String> {
-        if self.mouse.is_none() {
-            self.mouse = Some(
-                crate::mouse_ui::MouseBridge::new_for(&self.target)
-                    .map_err(|error| error.to_string())?,
-            );
-        }
-        self.mouse.as_ref().unwrap().configure(layout)
-    }
-    fn poll_ui(&mut self) -> Option<andromon_net::UiPointer> {
-        self.mouse.as_ref()?.poll()
-    }
-
     fn keyframe(&mut self) -> Result<(), String> {
         let registry = self.registry.lock().map_err(|error| error.to_string())?;
         let slot = registry
@@ -776,7 +798,6 @@ impl Lease {
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        self.mouse.take();
         self.cancelled.store(true, Ordering::Release);
         if let Ok(mut registry) = self.registry.lock() {
             if let Some(slot) = registry.slots.get_mut(&self.info.session_id) {
@@ -903,6 +924,14 @@ fn random_secret() -> String {
     secret
 }
 
+fn monitor_identity(client_id: &str) -> windows::core::GUID {
+    use sha2::{Digest, Sha256};
+    let digest: [u8; 32] = Sha256::digest(client_id.as_bytes()).into();
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    windows::core::GUID::from_u128(u128::from_be_bytes(bytes))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -913,6 +942,12 @@ mod tests {
     use rustls::{ClientConfig, RootCertStore, pki_types::ServerName};
     use tokio::{io::AsyncWriteExt, net::TcpStream};
     use tokio_rustls::TlsConnector;
+
+    #[test]
+    fn monitor_identity_is_stable_and_separates_clients() {
+        assert_eq!(monitor_identity("tablet-a"), monitor_identity("tablet-a"));
+        assert_ne!(monitor_identity("tablet-a"), monitor_identity("tablet-b"));
+    }
 
     #[test]
     #[ignore = "temporarily activates VDD and captures a real frame on the interactive desktop"]
@@ -926,6 +961,65 @@ mod tests {
         drop(session);
         let after = andromon_display::enumerate_monitors().expect("enumerate restored monitors");
         assert_eq!(before, after, "original monitor layout should be restored");
+    }
+
+    #[test]
+    #[ignore = "temporarily uses three VDD targets; verifies cleanup retains two independent leases"]
+    fn reconcile_preserves_leased_displays() {
+        let before = andromon_display::enumerate_monitors().unwrap();
+        let runtime = HostRuntime::new(44778).unwrap();
+        let a = runtime.start("cleanup-tablet-a").unwrap();
+        let b = runtime.start("cleanup-tablet-b").unwrap();
+        if runtime.hotplug.is_some() {
+            let target = runtime
+                .registry
+                .lock()
+                .unwrap()
+                .slots
+                .values()
+                .find(|slot| slot.client_id == "cleanup-tablet-b")
+                .unwrap()
+                .target
+                .clone();
+            assert_eq!(runtime.reconcile_displays().unwrap(), 0);
+            drop(a);
+            assert!(b.is_active());
+            assert!(andromon_display::session_source_for(&target).is_ok());
+            assert_eq!(runtime.session_status().len(), 1);
+            drop(b);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while andromon_display::enumerate_monitors().unwrap() != before
+                && Instant::now() < deadline
+            {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            assert_eq!(andromon_display::enumerate_monitors().unwrap(), before);
+            println!("HOTPLUG_SESSION_REMOVAL_PRESERVES_OTHER_LEASE=passed");
+            return;
+        }
+        let extra = andromon_display::ActiveVdd::activate_for(&runtime.targets[2]).unwrap();
+        assert_eq!(runtime.reconcile_displays().unwrap(), 1);
+        let active = andromon_display::display_paths()
+            .unwrap()
+            .into_iter()
+            .filter(|path| {
+                path.active
+                    && path
+                        .target_device_path
+                        .to_ascii_uppercase()
+                        .contains("DISPLAY#MTT1337#")
+            })
+            .count();
+        assert_eq!(active, 2);
+        assert_eq!(runtime.session_status().len(), 2);
+        assert_eq!(runtime.reconcile_displays().unwrap(), 0);
+        drop(extra);
+        drop(a);
+        assert_eq!(runtime.session_status().len(), 1);
+        assert_eq!(runtime.reconcile_displays().unwrap(), 0);
+        drop(b);
+        assert_eq!(andromon_display::enumerate_monitors().unwrap(), before);
+        println!("VDD_RECONCILE_TWO_LEASES_AND_UNUSED_TARGET=passed");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

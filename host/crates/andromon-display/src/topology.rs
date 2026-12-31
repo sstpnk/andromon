@@ -11,6 +11,46 @@ use windows::Win32::Devices::Display::{
 };
 use windows::Win32::Foundation::POINTL;
 
+/// Serializes topology snapshots and writes across the host and its worker.
+/// Without this, an unused-target cleanup can replay a snapshot from before a
+/// concurrent resolution change and undo that change.
+struct TopologyLock(windows::Win32::Foundation::HANDLE);
+impl TopologyLock {
+    fn acquire() -> io::Result<Self> {
+        use windows::Win32::{
+            Foundation::{CloseHandle, WAIT_ABANDONED, WAIT_OBJECT_0},
+            System::Threading::{CreateMutexW, WaitForSingleObject},
+        };
+        // SAFETY: this is a process-shared named mutex with a bounded wait.
+        unsafe {
+            let handle = CreateMutexW(
+                None,
+                false,
+                windows::core::w!("Local\\AndromonDisplayTopology"),
+            )
+            .map_err(io::Error::other)?;
+            let result = WaitForSingleObject(handle, 2000);
+            if result == WAIT_OBJECT_0 || result == WAIT_ABANDONED {
+                return Ok(Self(handle));
+            }
+            let _ = CloseHandle(handle);
+            Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "display topology is busy",
+            ))
+        }
+    }
+}
+impl Drop for TopologyLock {
+    fn drop(&mut self) {
+        // SAFETY: this thread acquired and exclusively owns this mutex handle.
+        unsafe {
+            let _ = windows::Win32::System::Threading::ReleaseMutex(self.0);
+            let _ = windows::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
+}
+
 /// A GDI capture source selected from the active VDD path, including a confirmed clone source.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SessionSource {
@@ -77,8 +117,9 @@ fn session_source_matching(target: Option<&str>) -> io::Result<SessionSource> {
     let active: Vec<_> = paths.iter().filter(|path| path.flags & 1 != 0).collect();
     let mut virtual_path = None;
     for path in &active {
-        let device = wide_string(&target_device(path)?.monitorDevicePath);
-        if device.to_ascii_uppercase().contains("DISPLAY#MTT1337#")
+        let monitor = target_device(path)?;
+        let device = wide_string(&monitor.monitorDevicePath);
+        if is_managed_monitor(&device, &wide_string(&monitor.monitorFriendlyDeviceName))
             && target.is_none_or(|target| device.eq_ignore_ascii_case(target))
             && virtual_path.replace(*path).is_some()
         {
@@ -122,6 +163,14 @@ pub struct DisplayPath {
     pub available: bool,
     pub target_name: String,
     pub target_device_path: String,
+}
+
+/// Recognizes the legacy VDD or a `SudoVDA` monitor explicitly named by Andromon.
+#[must_use]
+pub fn is_managed_monitor(device_path: &str, name: &str) -> bool {
+    let path = device_path.to_ascii_uppercase();
+    path.contains("DISPLAY#MTT1337#")
+        || (path.contains("DISPLAY#SMKD1CE#") && name.trim().eq_ignore_ascii_case("Andromon"))
 }
 
 fn wide_string(value: &[u16]) -> String {
@@ -207,6 +256,14 @@ fn apply_paths(
     paths: &[DISPLAYCONFIG_PATH_INFO],
     modes: &[DISPLAYCONFIG_MODE_INFO],
 ) -> io::Result<()> {
+    apply_paths_persisted(paths, modes, false)
+}
+
+fn apply_paths_persisted(
+    paths: &[DISPLAYCONFIG_PATH_INFO],
+    modes: &[DISPLAYCONFIG_MODE_INFO],
+    persist: bool,
+) -> io::Result<()> {
     // SAFETY: slices contain a complete path and mode snapshot; validation has no side effects.
     let status = unsafe {
         SetDisplayConfig(
@@ -223,7 +280,13 @@ fn apply_paths(
         SetDisplayConfig(
             Some(paths),
             Some(modes),
-            SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG,
+            SDC_APPLY
+                | SDC_USE_SUPPLIED_DISPLAY_CONFIG
+                | if persist {
+                    windows::Win32::Devices::Display::SDC_SAVE_TO_DATABASE
+                } else {
+                    windows::Win32::Devices::Display::SET_DISPLAY_CONFIG_FLAGS(0)
+                },
         )
     };
     if status != 0 {
@@ -232,10 +295,159 @@ fn apply_paths(
     Ok(())
 }
 
+/// Disables unused VDD targets while preserving every active physical path and mode.
+/// The retained layout is persisted so a restart does not resurrect stale clones.
+/// Callers must serialize this with display-lease creation and removal.
+///
+/// # Errors
+/// Fails without applying changes if no physical display can be preserved or
+/// Windows rejects the scoped layout.
+pub fn reconcile_vdd_targets(leased: &[String]) -> io::Result<usize> {
+    let _topology = TopologyLock::acquire()?;
+    let (paths, modes) = query_raw()?;
+    let mut retained = Vec::new();
+    let mut removed = std::collections::BTreeSet::new();
+    let mut physical = 0;
+    for path in paths.iter().filter(|path| path.flags & 1 != 0) {
+        let device = wide_string(&target_device(path)?.monitorDevicePath);
+        let virtual_target = device.to_ascii_uppercase().contains("DISPLAY#MTT1337#");
+        if virtual_target
+            && !leased
+                .iter()
+                .any(|target| target.eq_ignore_ascii_case(&device))
+        {
+            removed.insert(device);
+        } else {
+            if !virtual_target {
+                physical += 1;
+            }
+            retained.push(*path);
+        }
+    }
+    if removed.is_empty() {
+        return Ok(0);
+    }
+    if physical == 0 {
+        return Err(io::Error::other(
+            "refusing to clean VDD without an active physical display",
+        ));
+    }
+    let modes = compact_modes(&mut retained, &modes)?;
+    // SAFETY: this is a complete snapshot containing the unchanged physical paths
+    // and all leased virtual targets. Validation is performed before application.
+    unsafe {
+        let result = SetDisplayConfig(
+            Some(&retained),
+            Some(&modes),
+            SDC_VALIDATE | SDC_USE_SUPPLIED_DISPLAY_CONFIG,
+        );
+        if result != 0 {
+            return Err(io::Error::from_raw_os_error(result));
+        }
+        let result = SetDisplayConfig(
+            Some(&retained),
+            Some(&modes),
+            SDC_APPLY
+                | SDC_USE_SUPPLIED_DISPLAY_CONFIG
+                | windows::Win32::Devices::Display::SDC_SAVE_TO_DATABASE,
+        );
+        if result != 0 {
+            return Err(io::Error::from_raw_os_error(result));
+        }
+    }
+    Ok(removed.len())
+}
+
+/// Serializes a hotplug operation and restores the paths that already existed.
+pub(super) struct HotplugTopology {
+    _lock: TopologyLock,
+    paths: Vec<DISPLAYCONFIG_PATH_INFO>,
+    modes: Vec<DISPLAYCONFIG_MODE_INFO>,
+}
+impl HotplugTopology {
+    pub(super) fn capture(exclude: &str) -> io::Result<Self> {
+        let lock = TopologyLock::acquire()?;
+        let (paths, modes) = query_raw()?;
+        let mut retained = Vec::new();
+        for path in paths.into_iter().filter(|p| p.flags & 1 != 0) {
+            let device = wide_string(&target_device(&path)?.monitorDevicePath);
+            if !device.eq_ignore_ascii_case(exclude) {
+                retained.push(path);
+            }
+        }
+        if retained.is_empty() {
+            return Err(io::Error::other("no desktop path to preserve"));
+        }
+        let modes = compact_modes(&mut retained, &modes)?;
+        Ok(Self {
+            _lock: lock,
+            paths: retained,
+            modes,
+        })
+    }
+    pub(super) fn restore(&self) -> io::Result<()> {
+        use std::{
+            thread,
+            time::{Duration, Instant},
+        };
+        apply_paths_persisted(&self.paths, &self.modes, true)?;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut stable = Instant::now();
+        loop {
+            let (current, modes) = query_raw()?;
+            let active: Vec<_> = current.iter().filter(|p| p.flags & 1 != 0).collect();
+            let matches = active.len() == self.paths.len()
+                && self.paths.iter().all(|saved| {
+                    active.iter().any(|path| {
+                        key(path) == key(saved)
+                            && source_shape(path, &modes) == source_shape(saved, &self.modes)
+                            && path.targetInfo.rotation == saved.targetInfo.rotation
+                            && path.targetInfo.refreshRate.Numerator
+                                == saved.targetInfo.refreshRate.Numerator
+                            && path.targetInfo.refreshRate.Denominator
+                                == saved.targetInfo.refreshRate.Denominator
+                    })
+                });
+            if !matches {
+                apply_paths_persisted(&self.paths, &self.modes, true)?;
+                stable = Instant::now();
+            } else if stable.elapsed() >= Duration::from_millis(250) {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err(io::Error::other(
+                    "desktop did not stabilize after monitor hotplug",
+                ));
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+    }
+}
+
 /// Owns a VDD path activated by this process. An existing active path is never removed.
 pub struct ActiveVdd {
     target: String,
     owned: Option<String>,
+}
+
+/// Checks the session's supported desktop dimensions without modifying Windows.
+///
+/// # Errors
+/// Rejects invalid dimensions, refresh rates or excessive pixel counts.
+pub fn validate_session_mode(width: u32, height: u32, refresh: u32) -> io::Result<()> {
+    if !(600..=4096).contains(&width)
+        || !(600..=4096).contains(&height)
+        || !width.is_multiple_of(2)
+        || !height.is_multiple_of(2)
+        || !(30..=120).contains(&refresh)
+        || u64::from(width) * u64::from(height) > 8_294_400
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "unsupported display dimensions or refresh",
+        ));
+    }
+    Ok(())
 }
 
 fn activation_candidate<'a>(paths: &'a [DisplayPath], device: &str) -> io::Result<&'a DisplayPath> {
@@ -244,9 +456,7 @@ fn activation_candidate<'a>(paths: &'a [DisplayPath], device: &str) -> io::Resul
         .filter(|p| {
             p.available
                 && p.target_device_path.eq_ignore_ascii_case(device)
-                && p.target_device_path
-                    .to_ascii_uppercase()
-                    .contains("DISPLAY#MTT1337#")
+                && is_managed_monitor(&p.target_device_path, &p.target_name)
         })
         .collect();
     if let Some(active) = candidates.iter().find(|p| p.active) {
@@ -287,6 +497,7 @@ impl ActiveVdd {
     /// # Errors
     /// Fails for a display not owned by this session or an unsupported mode.
     pub fn validate_mode(&self, width: u32, height: u32, refresh: u32) -> io::Result<()> {
+        let _topology = TopologyLock::acquire()?;
         let (paths, modes) = self.mode_snapshot(width, height, refresh)?;
         // SAFETY: the complete snapshot is validated without applying it.
         let status = unsafe {
@@ -307,8 +518,15 @@ impl ActiveVdd {
     /// # Errors
     /// Fails when Windows cannot validate or apply the requested mode.
     pub fn set_mode(&mut self, width: u32, height: u32, refresh: u32) -> io::Result<()> {
+        let _topology = TopologyLock::acquire()?;
         let (paths, modes) = self.mode_snapshot(width, height, refresh)?;
-        apply_paths(&paths, &modes)
+        apply_paths_persisted(
+            &paths,
+            &modes,
+            self.target
+                .to_ascii_uppercase()
+                .contains("DISPLAY#SMKD1CE#"),
+        )
     }
 
     fn mode_snapshot(
@@ -317,18 +535,7 @@ impl ActiveVdd {
         height: u32,
         refresh: u32,
     ) -> io::Result<(Vec<DISPLAYCONFIG_PATH_INFO>, Vec<DISPLAYCONFIG_MODE_INFO>)> {
-        if !(600..=4096).contains(&width)
-            || !(600..=4096).contains(&height)
-            || !width.is_multiple_of(2)
-            || !height.is_multiple_of(2)
-            || !(30..=120).contains(&refresh)
-            || u64::from(width) * u64::from(height) > 8_294_400
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "unsupported display dimensions or refresh",
-            ));
-        }
+        validate_session_mode(width, height, refresh)?;
         let (paths, mut modes) = query_raw()?;
         let owned = self
             .owned_key(&paths)?
@@ -435,12 +642,37 @@ impl ActiveVdd {
     /// # Errors
     /// Fails for a missing, non-VDD or ambiguous target or a rejected Windows layout.
     pub fn activate_for(device: &str) -> io::Result<Self> {
+        Self::activate_inner(device, false)
+    }
+
+    /// Claims a `SudoVDA` target just created by this session, even if Windows
+    /// automatically activated its remembered layout before the worker started.
+    ///
+    /// # Errors
+    /// Fails for a missing or foreign target or a rejected Windows layout.
+    pub fn activate_created_for(device: &str) -> io::Result<Self> {
+        let display = Self::activate_inner(device, true)?;
+        let _topology = TopologyLock::acquire()?;
+        let (paths, modes) = query_raw()?;
+        let mut active: Vec<_> = paths.into_iter().filter(|p| p.flags & 1 != 0).collect();
+        let modes = compact_modes(&mut active, &modes)?;
+        apply_paths_persisted(&active, &modes, true)?;
+        Ok(display)
+    }
+
+    fn activate_inner(device: &str, created: bool) -> io::Result<Self> {
+        let _topology = TopologyLock::acquire()?;
         let inventory = display_paths()?;
         let target = activation_candidate(&inventory, device)?;
+        if created && !device.to_ascii_uppercase().contains("DISPLAY#SMKD1CE#") {
+            return Err(io::Error::other(
+                "only a newly created SudoVDA target can be claimed",
+            ));
+        }
         if target.active {
             return Ok(Self {
                 target: device.to_owned(),
-                owned: None,
+                owned: created.then(|| device.to_owned()),
             });
         }
         let expected = PathKey {
@@ -456,6 +688,17 @@ impl ActiveVdd {
             ),
         };
         let (paths, mut modes) = query_raw()?;
+        // Windows may auto-activate a newly arrived monitor between inventory
+        // and this snapshot. Never replay the earlier inactive path over it.
+        if paths
+            .iter()
+            .any(|p| p.flags & 1 != 0 && key(p).target == expected.target)
+        {
+            return Ok(Self {
+                target: device.to_owned(),
+                owned: created.then(|| device.to_owned()),
+            });
+        }
         ensure_forced_paths_preserved(&paths)?;
         let mut vdd = *paths
             .iter()
@@ -567,6 +810,7 @@ impl Drop for ActiveVdd {
             return;
         }
         let result = (|| {
+            let _topology = TopologyLock::acquire()?;
             let (paths, modes) = query_raw()?;
             let Some(owned) = self.owned_key(&paths)? else {
                 return Ok(());
@@ -589,7 +833,13 @@ impl Drop for ActiveVdd {
             if active.is_empty() {
                 return Err(io::Error::other("refusing to remove the last display"));
             }
-            apply_paths(&active, &modes)
+            apply_paths_persisted(
+                &active,
+                &modes,
+                self.target
+                    .to_ascii_uppercase()
+                    .contains("DISPLAY#SMKD1CE#"),
+            )
         })();
         if let Err(error) = result {
             andromon_log::event!("andromon: could not detach virtual display: {error}");
@@ -714,6 +964,41 @@ mod tests {
             .map(|p| (p.source_adapter, p.source_id, p.target_adapter, p.target_id))
             .collect();
         assert_eq!(before, after, "original active paths should be restored");
+    }
+
+    #[test]
+    #[ignore = "repairs unused VDD targets; requires the host and its workers to be stopped"]
+    fn reconcile_unused_vdd_preserves_physical_layout() {
+        let before = crate::enumerate_monitors().unwrap();
+        let (paths, modes) = super::query_raw().unwrap();
+        let physical: Vec<_> = paths
+            .iter()
+            .filter(|path| path.flags & 1 != 0)
+            .filter(|path| {
+                !super::wide_string(&super::target_device(path).unwrap().monitorDevicePath)
+                    .to_ascii_uppercase()
+                    .contains("DISPLAY#MTT1337#")
+            })
+            .map(|path| (super::key(path), super::source_shape(path, &modes)))
+            .collect();
+        assert_ne!(physical.len(), 0);
+        let removed = super::reconcile_vdd_targets(&[]).unwrap();
+        let (after_paths, after_modes) = super::query_raw().unwrap();
+        let after: Vec<_> = after_paths
+            .iter()
+            .filter(|path| path.flags & 1 != 0)
+            .map(|path| (super::key(path), super::source_shape(path, &after_modes)))
+            .collect();
+        assert_eq!(
+            physical, after,
+            "physical path, resolution, position or clone state changed"
+        );
+        assert_eq!(super::reconcile_vdd_targets(&[]).unwrap(), 0);
+        assert_ne!(crate::enumerate_monitors().unwrap().len(), 0);
+        println!(
+            "VDD_UNUSED_TARGETS_REMOVED={removed} PHYSICAL_LAYOUT_PRESERVED=true BEFORE_SOURCES={}",
+            before.len()
+        );
     }
 
     #[test]

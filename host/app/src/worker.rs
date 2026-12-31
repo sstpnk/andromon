@@ -22,7 +22,9 @@ enum WorkerCommand {
         path: std::path::PathBuf,
         enabled: bool,
     },
-    Open,
+    Open {
+        created: bool,
+    },
     Close,
     RefreshMonitor,
     Input(Vec<InputEvent>),
@@ -66,10 +68,21 @@ pub struct SessionWorker {
     broker: std::sync::Arc<std::sync::Mutex<broker::Broker>>,
     target: String,
     pub monitor: WorkerMonitor,
+    // Dropped after Close was acknowledged by the topology/input broker.
+    hotplug: Option<andromon_display::HotplugMonitor>,
 }
 impl SessionWorker {
+    pub fn target(&self) -> &str {
+        &self.target
+    }
     #[cfg(test)]
     pub fn spawn() -> io::Result<Self> {
+        if let Ok(driver) = andromon_display::HotplugDriver::connect() {
+            return Self::spawn_hotplug(
+                &driver,
+                windows::core::GUID::from_u128(0xa6d00000_0000_0000_0000_000000000003),
+            );
+        }
         let target = andromon_display::display_paths()?
             .into_iter()
             .find(|p| {
@@ -82,17 +95,32 @@ impl SessionWorker {
         Self::spawn_for(&target.target_device_path)
     }
     pub fn spawn_for(target: &str) -> io::Result<Self> {
+        Self::spawn_command(target, WorkerCommand::Open { created: false })
+    }
+    fn spawn_command(target: &str, command: WorkerCommand) -> io::Result<Self> {
         let broker = broker::shared()?;
         let monitor = broker
             .lock()
             .map_err(|error| io::Error::other(error.to_string()))?
-            .exchange(target, WorkerCommand::Open, START_TIMEOUT)
+            .exchange(target, command, START_TIMEOUT)
             .map_err(io::Error::other)?;
         Ok(Self {
             broker,
             target: target.to_owned(),
             monitor,
+            hotplug: None,
         })
+    }
+    pub fn spawn_hotplug(
+        driver: &std::sync::Arc<andromon_display::HotplugDriver>,
+        identity: windows::core::GUID,
+    ) -> io::Result<Self> {
+        let monitor = driver.add(identity, 1280, 800, 60)?;
+        let mut worker =
+            Self::spawn_command(monitor.target(), WorkerCommand::Open { created: true })?;
+        worker.hotplug = Some(monitor);
+        worker.set_mode(1280, 800, 60).map_err(io::Error::other)?;
+        Ok(worker)
     }
     fn exchange<T: serde::de::DeserializeOwned>(
         &self,
@@ -113,6 +141,16 @@ impl SessionWorker {
         Ok(self.monitor.clone())
     }
     pub fn validate_mode(&mut self, width: u32, height: u32, refresh: u32) -> Result<(), String> {
+        if self.hotplug.is_some() {
+            andromon_display::validate_session_mode(width, height, refresh)
+                .map_err(|error| error.to_string())?;
+            if self.refresh_monitor()?.mirrored {
+                return Err("clone resolution belongs to the physical source".into());
+            }
+            // A missing enumerated mode can be installed as this GUID's preferred
+            // mode by recreating only its monitor after the capture is stopped.
+            return Ok(());
+        }
         self.exchange(
             WorkerCommand::ValidateMode {
                 width,
@@ -128,15 +166,55 @@ impl SessionWorker {
         height: u32,
         refresh: u32,
     ) -> Result<WorkerMonitor, String> {
-        self.monitor = self.exchange(
+        let result = self.exchange(
             WorkerCommand::SetMode {
                 width,
                 height,
                 refresh,
             },
             START_TIMEOUT,
-        )?;
+        );
+        self.monitor = match result {
+            Ok(monitor) => monitor,
+            Err(error) => {
+                if self.hotplug.is_none() || self.refresh_monitor()?.mirrored {
+                    return Err(error);
+                }
+                andromon_display::validate_session_mode(width, height, refresh)
+                    .map_err(|error| error.to_string())?;
+                self.recreate_mode(width, height, refresh)?
+            }
+        };
         Ok(self.monitor.clone())
+    }
+
+    fn recreate_mode(
+        &mut self,
+        width: u32,
+        height: u32,
+        refresh: u32,
+    ) -> Result<WorkerMonitor, String> {
+        self.exchange::<()>(WorkerCommand::Close, START_TIMEOUT)?;
+        let monitor = self
+            .hotplug
+            .take()
+            .ok_or("dynamic display lease is missing")?
+            .replace_mode(width, height, refresh)
+            .map_err(|error| error.to_string())?;
+        monitor.target().clone_into(&mut self.target);
+        self.hotplug = Some(monitor);
+        let _: WorkerMonitor =
+            self.exchange(WorkerCommand::Open { created: true }, START_TIMEOUT)?;
+        // Persist even a matching preferred mode: the next monitor arrival must
+        // not restore this target's stale Windows database mode.
+        self.exchange(
+            WorkerCommand::SetMode {
+                width,
+                height,
+                refresh,
+            },
+            START_TIMEOUT,
+        )
     }
 }
 impl Drop for SessionWorker {
@@ -178,8 +256,12 @@ struct Screen {
     monitor: WorkerMonitor,
 }
 impl Screen {
-    fn open(target: &str) -> io::Result<Self> {
-        let display = ActiveVdd::activate_for(target)?;
+    fn open(target: &str, created: bool) -> io::Result<Self> {
+        let display = if created {
+            ActiveVdd::activate_created_for(target)?
+        } else {
+            ActiveVdd::activate_for(target)?
+        };
         let monitor = wait_for_monitor(target, None)?;
         let controls = controls_for(&monitor)?;
         Ok(Self {
@@ -221,19 +303,8 @@ pub fn run() -> io::Result<()> {
             WorkerCommand::Logging { path, enabled } => {
                 configure_logging(&mut output, path, enabled)?;
             }
-            WorkerCommand::Open => {
-                let result = match screens.entry(target.clone()) {
-                    std::collections::btree_map::Entry::Occupied(_) => {
-                        Err("display already leased".to_owned())
-                    }
-                    std::collections::btree_map::Entry::Vacant(entry) => Screen::open(&target)
-                        .map(|screen| {
-                            let monitor = screen.monitor.clone();
-                            entry.insert(screen);
-                            monitor
-                        })
-                        .map_err(|e| e.to_string()),
-                };
+            WorkerCommand::Open { created } => {
+                let result = open_screen(&mut screens, &target, created);
                 write_reply(&mut output, &result)?;
             }
             WorkerCommand::Close => {
@@ -300,7 +371,9 @@ pub fn run() -> io::Result<()> {
                         })();
                         write_reply(&mut output, &result)?;
                     }
-                    WorkerCommand::Open | WorkerCommand::Close | WorkerCommand::Logging { .. } => {
+                    WorkerCommand::Open { .. }
+                    | WorkerCommand::Close
+                    | WorkerCommand::Logging { .. } => {
                         unreachable!()
                     }
                 }
@@ -310,6 +383,23 @@ pub fn run() -> io::Result<()> {
     // Each Screen releases its own input before detaching its own target.
     drop(screens);
     Ok(())
+}
+
+fn open_screen(
+    screens: &mut BTreeMap<String, Screen>,
+    target: &str,
+    created: bool,
+) -> Result<WorkerMonitor, String> {
+    match screens.entry(target.to_owned()) {
+        std::collections::btree_map::Entry::Occupied(_) => Err("display already leased".to_owned()),
+        std::collections::btree_map::Entry::Vacant(entry) => Screen::open(target, created)
+            .map(|screen| {
+                let monitor = screen.monitor.clone();
+                entry.insert(screen);
+                monitor
+            })
+            .map_err(|e| e.to_string()),
+    }
 }
 
 fn read_request(input: &mut impl BufRead) -> io::Result<Option<Request>> {

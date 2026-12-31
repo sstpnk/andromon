@@ -2,10 +2,10 @@
 param(
     [Parameter(Mandatory)][string]$ExecutablePath,
     [Parameter(Mandatory)][string]$ResultPath,
-    [switch]$Remove
+    [switch]$Remove,
+    [string]$StatePath = (Join-Path $env:ProgramData 'Andromon\usb-network.json')
 )
 $ErrorActionPreference = 'Stop'
-$statePath = Join-Path $env:ProgramData 'Andromon\usb-network.json'
 $ruleNames = @('Andromon.USB.TCP','Andromon.USB.UDP')
 $result = [ordered]@{ Success = $false; Message = ''; Address = $null }
 $createdAddress = $false
@@ -13,21 +13,32 @@ $adapter = $null
 $originalDhcp = $null
 try {
     $saved = if (Test-Path -LiteralPath $statePath) { Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json } else { $null }
+    # Keep restoration records for previous USB ports. Moving a tablet to another
+    # port can change its PNP instance; that must not prevent configuring it again.
+    $records = if ($saved -and $saved.Networks) { @($saved.Networks) } elseif ($saved) { @($saved) } else { @() }
     if ($Remove) {
-        if ($saved -and $saved.CreatedAddress) {
-            $identity = Get-CimInstance Win32_NetworkAdapter | Where-Object { $_.PNPDeviceID -eq $saved.DeviceId }
-            if (-not $identity) { throw 'Подключите прежний USB-адаптер планшета, чтобы вернуть его настройки.' }
+        $pending = @()
+        foreach ($record in $records) {
+            if (-not $record.CreatedAddress) { continue }
+            $identity = Get-CimInstance Win32_NetworkAdapter | Where-Object { $_.PNPDeviceID -eq $record.DeviceId }
+            if (-not $identity) { $pending += $record; continue }
             $current = @(Get-NetIPAddress -InterfaceIndex $identity.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue)
-            if ($current | Where-Object { $_.IPAddress -ne $saved.Address -and $_.IPAddress -notlike '169.254.*' }) {
-                throw 'Настройки USB изменены вне Andromon; автоматическая отмена остановлена.'
+            if ($current | Where-Object { $_.IPAddress -ne $record.Address -and $_.IPAddress -notlike '169.254.*' }) {
+                $pending += $record
+                continue
             }
-            $current | Where-Object IPAddress -eq $saved.Address | Remove-NetIPAddress -Confirm:$false
-            Set-NetIPInterface -InterfaceIndex $identity.InterfaceIndex -AddressFamily IPv4 -Dhcp $saved.OriginalDhcp
+            $current | Where-Object IPAddress -eq $record.Address | Remove-NetIPAddress -Confirm:$false
+            Set-NetIPInterface -InterfaceIndex $identity.InterfaceIndex -AddressFamily IPv4 -Dhcp $record.OriginalDhcp
         }
         foreach ($name in $ruleNames) { Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue | Remove-NetFirewallRule }
-        if ($saved) { Remove-Item -LiteralPath $statePath }
+        if ($pending.Count -gt 0) {
+            @{ Address=$pending[0].Address; Networks=@($pending) } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $statePath -Encoding utf8
+            $result.Message = 'USB-правила отключены. Запись восстановления прежнего адаптера сохранена: он отсутствует или его параметры изменены вручную. Wi-Fi можно использовать сейчас.'
+        } else {
+            if (Test-Path -LiteralPath $statePath) { Remove-Item -LiteralPath $statePath }
+            $result.Message = 'Настройка USB отменена. Исходные параметры USB-адаптера восстановлены.'
+        }
         $result.Success = $true
-        $result.Message = 'Настройка USB отменена. Исходные параметры USB-адаптера восстановлены.'
     } else {
         $executable = (Resolve-Path -LiteralPath $ExecutablePath).Path
         if ((Get-Item -LiteralPath $executable).VersionInfo.ProductName -ne 'Andromon Host') { throw 'Не найден исполняемый файл Andromon Host.' }
@@ -39,7 +50,7 @@ try {
         if ($candidates.Count -ne 1) { throw 'Подключите один планшет кабелем и включите USB-модем. Нужен один активный USB-сетевой адаптер.' }
         $adapter = $candidates[0].Adapter
         $identity = $candidates[0].Identity
-        if ($saved -and $saved.DeviceId -ne $identity.PNPDeviceID) { throw 'Сначала отмените настройку прежнего USB-адаптера.' }
+        $previous = $records | Where-Object DeviceId -eq $identity.PNPDeviceID | Select-Object -First 1
         $originalDhcp = [string](Get-NetIPInterface -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4).Dhcp
         $addresses = @(Get-NetIPAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike '169.254.*' })
         if ($addresses.Count -gt 1) { throw 'На USB-адаптере несколько IPv4-адресов; настройка не изменена.' }
@@ -51,6 +62,9 @@ try {
             $addresses = @(Get-NetIPAddress -InterfaceIndex $adapter.ifIndex -IPAddress '192.168.42.2')
         }
         $ip = $addresses[0]
+        if ($previous -and $previous.CreatedAddress -and $previous.Address -ne $ip.IPAddress) {
+            throw 'Параметры USB изменены вручную. Исходная запись восстановления сохранена; настройка не изменена.'
+        }
         if ($ip.PrefixLength -lt 24 -or $ip.PrefixLength -gt 30) { throw 'USB-сеть имеет нестандартную маску; параметры не изменены.' }
         $bytes = [Net.IPAddress]::Parse($ip.IPAddress).GetAddressBytes()
         $broadcastBytes = $bytes.Clone()
@@ -74,16 +88,16 @@ try {
             }
         }
         New-Item -ItemType Directory -Path (Split-Path -Parent $statePath) -Force | Out-Null
-        if (-not $saved) {
-            @{DeviceId=$identity.PNPDeviceID; Address=$ip.IPAddress; CreatedAddress=$createdAddress; OriginalDhcp=$originalDhcp} | ConvertTo-Json | Set-Content -LiteralPath $statePath -Encoding utf8
-        }
+        $record = if ($previous -and ($previous.CreatedAddress -or -not $createdAddress)) { $previous } else { [pscustomobject]@{DeviceId=$identity.PNPDeviceID; Address=$ip.IPAddress; CreatedAddress=$createdAddress; OriginalDhcp=$originalDhcp} }
+        $records = @($records | Where-Object DeviceId -ne $identity.PNPDeviceID) + @($record)
+        @{ Address=$ip.IPAddress; Networks=@($records) } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $statePath -Encoding utf8
         $result.Success = $true
         $result.Address = $ip.IPAddress
         $result.Message = "USB готов: $($ip.IPAddress). На планшете выберите USB. Интернет и ADB не нужны."
     }
 } catch {
     $result.Message = $_.Exception.Message
-    if ($createdAddress -and -not (Test-Path -LiteralPath $statePath)) {
+    if ($createdAddress) {
         try {
             Get-NetIPAddress -InterfaceIndex $adapter.ifIndex -IPAddress '192.168.42.2' | Remove-NetIPAddress -Confirm:$false
             Set-NetIPInterface -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -Dhcp $originalDhcp

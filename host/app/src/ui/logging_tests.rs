@@ -2,7 +2,7 @@ use super::*;
 use andromon_net::SessionFactory;
 
 #[test]
-#[ignore = "temporarily activates two VDD targets and verifies live diagnostic preference propagation"]
+#[ignore = "temporarily activates available VDD targets and verifies live diagnostic preference propagation"]
 fn diagnostic_logging_toggle_preserves_active_sessions() {
     let before = andromon_display::enumerate_monitors().unwrap();
     let directory =
@@ -19,8 +19,11 @@ fn diagnostic_logging_toggle_preserves_active_sessions() {
     );
     state.logging_preferences(directory.clone(), None);
     let a = runtime.start("logging-a").unwrap();
-    let b = runtime.start("logging-b").unwrap();
-    let ids = (a.info().session_id, b.info().session_id);
+    let b = (runtime.capacity() > 1).then(|| runtime.start("logging-b").unwrap());
+    let ids = (
+        a.info().session_id,
+        b.as_ref().map(|lease| lease.info().session_id),
+    );
     assert!(
         !path.exists(),
         "disabled startup/capture created a diagnostic file"
@@ -51,8 +54,14 @@ fn diagnostic_logging_toggle_preserves_active_sessions() {
             .diagnostic_logging
     );
     andromon_log::event!("SUPPRESSED after disable");
-    assert_eq!(runtime.session_status().len(), 2);
-    assert_eq!(ids, (a.info().session_id, b.info().session_id));
+    assert_eq!(runtime.session_status().len(), 1 + usize::from(b.is_some()));
+    assert_eq!(
+        ids,
+        (
+            a.info().session_id,
+            b.as_ref().map(|lease| lease.info().session_id)
+        )
+    );
     drop(a);
     drop(b);
     assert_eq!(
@@ -60,6 +69,10 @@ fn diagnostic_logging_toggle_preserves_active_sessions() {
         stopped,
         "disabled cleanup appended diagnostics"
     );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while andromon_display::enumerate_monitors().unwrap() != before && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(25));
+    }
     assert_eq!(andromon_display::enumerate_monitors().unwrap(), before);
     std::fs::remove_dir_all(directory).unwrap();
     println!("LIVE_LOGGING_DEFAULT_OFF_PERSIST_AND_BROKER=passed");
